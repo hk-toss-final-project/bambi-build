@@ -1,0 +1,56 @@
+name: CI
+
+# bambi-build(인프라: docker-compose, nginx, deploy scripts) PR 자동 검사
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate infra
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # docker-compose 문법/변수 보간 검증 (파일 없으면 스킵)
+      - name: Validate docker compose
+        run: |
+          found=0
+          for f in docker-compose.yml docker-compose.yaml compose.yml compose.yaml; do
+            if [ -f "$f" ]; then
+              echo "▶ validating $f"
+              docker compose -f "$f" config -q || exit 1
+              found=1
+            fi
+          done
+          if [ "$found" -eq 0 ]; then echo "compose 파일 없음 — 스킵"; fi
+
+      # 배포/롤백 쉘 스크립트 정적 검사 (.sh 없으면 통과)
+      - name: Shellcheck
+        uses: ludeeus/action-shellcheck@master
+        with:
+          severity: warning
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # git 히스토리 전체를 스캔하기 위해
+
+      # gitleaks: API Key / .env / 토큰이 커밋됐는지 검사
+      # 도커 이미지는 오픈소스·무료 (조직 라이선스 불필요)
+      - name: Gitleaks
+        run: >
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest
+          detect --source /repo --redact --verbose

@@ -1,0 +1,60 @@
+# 3단계 세로 슬라이스: nginx → backend → postgres 로 인증/DB 관통.
+# 실행:  cp .env.example .env  &&  docker compose up --build
+# 확인:  curl http://localhost/api/health          →  {"status":"UP"}
+#        curl -XPOST http://localhost/api/auth/signup -d '{...}'  (아래 API 참고)
+
+name: bambi
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"                 # 외부에 노출되는 유일한 포트
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../bambi-service-api   # 서브모듈(형제 폴더) 소스로 빌드
+    environment:
+      APP_VERSION: ${APP_VERSION:-0.0.1}
+      APP_COLOR: ${APP_COLOR:-blue}
+      # DB 접속 (compose 내부 네트워크: 호스트명 = 서비스명 'postgres')
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-bambi}
+      DB_USER: ${POSTGRES_USER:-bambi}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-bambi}
+      # 인증
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-please-0123456789abcdef}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-120}
+      # 관리자 seed (값 있으면 시작 시 ADMIN 생성)
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    expose:
+      - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bambi}
+      POSTGRES_USER: ${POSTGRES_USER:-bambi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bambi}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    expose:
+      - "5432"                  # 내부 전용 (외부 노출 X)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bambi} -d ${POSTGRES_DB:-bambi}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
