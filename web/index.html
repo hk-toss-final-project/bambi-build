@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>밤새비서 (데스크탑 · 백엔드 연결)</title>
+<style>
+  :root{
+    --bg:#F9FAFB; --panel:#FFFFFF; --line:#E5E8EB; --line2:#EEF0F3;
+    --ink:#191F28; --sub:#6B7684; --mut:#8B95A1;
+    --accent:#3182F6; --accentL:#EAF2FE;
+    --ok:#12805C; --okB:#E6F6EF; --bad:#D4342C; --badB:#FCECEB; --warn:#B4820A; --warnB:#FBF3E0;
+  }
+  *{box-sizing:border-box} html,body{margin:0;height:100%}
+  body{font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+       background:var(--bg);color:var(--ink);font-size:14px;line-height:1.6}
+  button{font-family:inherit;cursor:pointer}
+  .hidden{display:none!important}
+
+  /* 로그인 */
+  #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .authcard{width:400px;max-width:100%;background:var(--panel);border:1px solid var(--line);
+    border-radius:16px;padding:32px}
+  .brand{display:flex;align-items:center;gap:7px;font-size:18px;font-weight:700}
+  .authcard .lead{color:var(--sub);font-size:13px;margin:6px 0 20px}
+  label{display:block;font-size:12px;color:var(--sub);margin:0 0 5px}
+  .field{margin-bottom:14px}
+  input,textarea{width:100%;background:var(--panel);border:1px solid var(--line);color:var(--ink);
+    border-radius:8px;padding:11px 13px;font-size:14px;font-family:inherit}
+  input:focus,textarea:focus{outline:none;border-color:var(--accent)}
+  .btn{width:100%;background:var(--accent);border:none;color:#fff;border-radius:8px;padding:12px;
+    font-size:15px;font-weight:700}
+  .btn:disabled{opacity:.55}
+  .btn.sm{width:auto;padding:9px 16px;font-size:13px}
+  .link{color:var(--accent);font-weight:600;cursor:pointer}
+  .toggle{text-align:center;color:var(--sub);font-size:13px;margin-top:14px}
+  .msg{border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:14px;display:none}
+  .msg.err{display:block;background:var(--badB);color:var(--bad)}
+  .msg.ok{display:block;background:var(--okB);color:var(--ok)}
+
+  /* 앱 셸 */
+  #app{display:flex;min-height:100vh}
+  .side{width:240px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;padding:20px 16px}
+  .side .brand{padding:0 8px 12px}
+  .side .save{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:11px;
+    font-size:13px;font-weight:700;margin-bottom:10px}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .nav a{padding:9px 12px;border-radius:8px;font-size:14px;color:var(--sub);font-weight:500;cursor:pointer}
+  .nav a:hover{background:var(--line2)}
+  .nav a.active{background:var(--accentL);color:var(--accent);font-weight:600}
+  .navlabel{font-size:11px;font-weight:600;color:var(--mut);padding:12px 12px 4px}
+  .side .spacer{flex:1}
+  .side .user{padding:0 12px;font-size:12px}
+  .side .user b{display:block;color:var(--ink);font-weight:500}
+  .side .user span{color:var(--sub);font-size:11px;cursor:pointer}
+
+  .main{flex:1;padding:28px 36px;max-width:900px}
+  h1{font-size:20px;margin:0 0 4px}
+  .pagehint{color:var(--sub);font-size:13px;margin:0 0 18px}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:12px}
+  .card .eye{font-size:11px;font-weight:600;color:var(--accent)}
+  .card h3{font-size:16px;margin:6px 0 5px;font-weight:600}
+  .card p{margin:0 0 5px;color:var(--sub);font-size:13px}
+  .card .why{color:var(--mut);font-size:12px}
+  .card .foot{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+  .card .src{color:var(--mut);font-size:12px}
+  .card .del{background:none;border:none;color:var(--mut);font-size:12px}
+  .card .del:hover{color:var(--bad)}
+
+  .empty{border:1px dashed var(--line);border-radius:12px;padding:44px 20px;text-align:center;color:var(--sub)}
+  .empty .t{font-weight:600;margin-bottom:4px}
+  .empty .s{font-size:12px;color:var(--mut);margin-bottom:14px}
+  .state{color:var(--mut);padding:28px 4px}
+
+  .note{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;color:var(--sub);font-size:13px}
+  .note b{color:var(--ink)}
+
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  th,td{text-align:left;padding:11px 14px;font-size:13px;border-bottom:1px solid var(--line2)}
+  th{background:#F8F9FA;color:var(--sub);font-weight:600;font-size:12px}
+  tr:last-child td{border-bottom:none}
+  .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600}
+
+  /* 모달 */
+  .overlay{position:fixed;inset:0;background:rgba(20,22,28,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+  .modal{width:460px;max-width:100%;background:var(--panel);border-radius:16px;padding:26px 28px}
+  .modal .mh{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+  .modal .mh b{font-size:17px}
+  .modal .x{background:none;border:none;color:var(--mut);font-size:16px}
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:14px}
+  .seg button{flex:1;padding:9px;border:none;background:var(--panel);color:var(--sub);font-size:13px;font-weight:600}
+  .seg button.on{background:var(--accent);color:#fff}
+  .modal .hint{color:var(--mut);font-size:11px;margin-top:10px}
+
+  @media(max-width:720px){ .side{display:none} .main{padding:20px} }
+</style>
+</head>
+<body>
+
+<!-- 로그인 -->
+<div id="login">
+  <div class="authcard">
+    <div class="brand">🌙 밤새비서</div>
+    <p class="lead" id="authLead">저장한 자료를 카드로 정리해 드려요.</p>
+    <div class="msg" id="authMsg"></div>
+    <div class="field hidden" id="nickWrap"><label>닉네임</label><input id="nickname" placeholder="밤비"></div>
+    <div class="field"><label>이메일</label><input id="email" type="email" placeholder="you@bambi.local"></div>
+    <div class="field"><label>비밀번호</label><input id="password" type="password" placeholder="6자 이상"></div>
+    <button class="btn" id="authBtn" onclick="submitAuth()">로그인</button>
+    <div class="toggle" id="toggle">계정이 없으신가요? <span class="link" onclick="setMode('signup')">회원가입</span></div>
+  </div>
+</div>
+
+<!-- 앱 -->
+<div id="app" class="hidden">
+  <aside class="side">
+    <div class="brand">🌙 밤새비서</div>
+    <button class="save" onclick="openSave()">＋ 자료 저장</button>
+    <nav class="nav">
+      <a data-page="feed" class="active" onclick="go('feed')">피드</a>
+      <a data-page="interests" onclick="go('interests')">관심사</a>
+      <div class="navlabel">관리자</div>
+      <a data-page="users" onclick="go('users')">사용자</a>
+      <a data-page="logs" onclick="go('logs')">AI 로그</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="user"><b id="uEmail">user@bambi.local</b><span onclick="logout()">로그아웃</span></div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+
+<!-- 저장 모달 -->
+<div class="overlay hidden" id="saveModal">
+  <div class="modal">
+    <div class="mh"><b>자료 저장</b><button class="x" onclick="closeSave()">✕</button></div>
+    <div class="msg" id="saveMsg"></div>
+    <div class="seg"><button class="on" id="segUrl" onclick="segMode('url')">URL</button><button id="segBody" onclick="segMode('body')">본문</button></div>
+    <div class="field"><label id="saveLabel">URL</label><input id="saveTitle" placeholder="https://…"></div>
+    <div class="field hidden" id="bodyWrap"><label>본문</label><textarea id="saveBody" rows="4" placeholder="저장할 내용을 붙여넣으세요"></textarea></div>
+    <button class="btn" id="saveBtn" onclick="doSave()">저장</button>
+    <p class="hint">본문 탭은 일반 textarea예요. (Markdown 에디터는 P1) · 지금은 note API를 카드 대역으로 사용</p>
+  </div>
+</div>
+
+<script>
+  const API='';
+  const TK='bambi_token', UK='bambi_user';
+  let mode='login', page='feed', seg='url';
+  const $=id=>document.getElementById(id);
+  // localStorage가 막힌 환경(data: URL 미리보기 등)에선 메모리로 폴백
+  const _mem={};
+  const store={
+    get(k){try{return localStorage.getItem(k)}catch(e){return (k in _mem)?_mem[k]:null}},
+    set(k,v){try{localStorage.setItem(k,v)}catch(e){_mem[k]=v}},
+    del(k){try{localStorage.removeItem(k)}catch(e){delete _mem[k]}}
+  };
+  const tok=()=>store.get(TK);
+  const user=()=>{try{return JSON.parse(store.get(UK)||'{}')}catch(e){return{}}};
+  const setMsg=(el,t,k)=>{el.textContent=t;el.className='msg '+k};
+  const clr=el=>el.className='msg';
+
+  async function api(path,{method='GET',body,auth=false}={}){
+    const h={}; if(body)h['Content-Type']='application/json'; if(auth)h['Authorization']='Bearer '+tok();
+    let r; try{ r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined}); }
+    catch(e){ throw new Error('서버에 연결할 수 없어요 (네트워크/CORS)'); }
+    let j={}; try{ j=await r.json(); }catch(e){}
+    if(!r.ok||j.success===false) throw new Error(j?.error?.message||('요청 실패 ('+r.status+')'));
+    return j.data;
+  }
+
+  // 인증
+  function setMode(m){mode=m;clr($('authMsg'));const su=m==='signup';
+    $('authLead').textContent=su?'이메일과 비밀번호로 시작해요.':'저장한 자료를 카드로 정리해 드려요.';
+    $('nickWrap').classList.toggle('hidden',!su);
+    $('authBtn').textContent=su?'회원가입':'로그인';
+    $('toggle').innerHTML=su?'이미 계정이 있으신가요? <span class="link" onclick="setMode(\'login\')">로그인</span>'
+      :'계정이 없으신가요? <span class="link" onclick="setMode(\'signup\')">회원가입</span>';}
+  async function submitAuth(){
+    const email=$('email').value.trim(),password=$('password').value;
+    if(!email||!password){setMsg($('authMsg'),'이메일과 비밀번호를 입력해주세요.','err');return;}
+    $('authBtn').disabled=true;clr($('authMsg'));
+    try{
+      if(mode==='signup') await api('/api/auth/signup',{method:'POST',body:{email,password,nickname:$('nickname').value.trim()||'밤비'}});
+      const d=await api('/api/auth/login',{method:'POST',body:{email,password}});
+      store.set(TK,d.accessToken);store.set(UK,JSON.stringify(d.user));
+      enterApp();
+    }catch(e){setMsg($('authMsg'),e.message,'err');}
+    finally{$('authBtn').disabled=false;}
+  }
+  function logout(){store.del(TK);store.del(UK);location.reload();}
+
+  function enterApp(){
+    $('login').classList.add('hidden');$('app').classList.remove('hidden');
+    $('uEmail').textContent=user().email||'사용자';
+    go('feed');
+  }
+  function go(p){page=p;document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===p));render();}
+
+  async function render(){
+    const m=$('main');
+    if(page==='feed'){ m.innerHTML='<h1>피드</h1><p class="pagehint">저장한 자료로 만든 브리핑 카드예요.</p><div id="feed"><div class="state">불러오는 중…</div></div>'; loadFeed(); return; }
+    if(page==='interests'){ m.innerHTML='<h1>관심사</h1><p class="pagehint">저장한 자료에서 찾은 관심사예요.</p><div class="note">관심사 관리 API는 <b>P1</b>이에요. 백엔드에 <code>/api/interests</code>가 붙으면 여기에 연결됩니다. (지금은 인증·피드·저장만 실연결)</div>'; return; }
+    if(page==='users'||page==='logs'){
+      const isAdmin=(user().roles||[]).includes('ADMIN');
+      const title=page==='users'?'사용자':'AI 처리 로그';
+      let inner=`<h1>${title}</h1>`;
+      if(!isAdmin){ inner+='<div class="note">이 계정은 <b>ADMIN 권한이 아니에요.</b> 관리자 화면은 권한이 있어야 보여요. (권한 분리 시연 지점)</div>'; }
+      else { inner+=`<div class="note">✅ <b>ADMIN 권한 확인됨</b> — 관리자 API(<code>/api/admin/${page==='users'?'users':'ai-logs'}</code>)는 <b>P1</b>이라 아직 미구현이에요. 붙으면 아래 표에 실데이터가 채워집니다.</div>`;
+        inner+= page==='users'
+          ? '<table style="margin-top:14px"><tr><th>ID</th><th>이메일</th><th>권한</th></tr><tr><td>1</td><td>admin@bambi.local</td><td><span class="badge" style="background:var(--accentL);color:var(--accent)">ADMIN</span></td></tr><tr><td>2</td><td>user@bambi.local</td><td><span class="badge" style="background:#F1F3F5;color:var(--sub)">USER</span></td></tr></table><p class="pagehint" style="margin-top:8px">※ 예시 데이터 (API 붙으면 실데이터)</p>'
+          : '<table style="margin-top:14px"><tr><th>시각</th><th>입력</th><th>상태</th></tr><tr><td>06:45</td><td>https://…</td><td><span class="badge" style="background:var(--okB);color:var(--ok)">SUCCESS</span></td></tr><tr><td>06:44</td><td>본문</td><td><span class="badge" style="background:var(--badB);color:var(--bad)">FAILED</span></td></tr></table><p class="pagehint" style="margin-top:8px">※ 예시 데이터 (API 붙으면 실데이터)</p>';
+      }
+      m.innerHTML=inner; return;
+    }
+  }
+
+  async function loadFeed(){
+    const f=$('feed'); if(!f)return;
+    try{
+      const notes=await api('/api/notes',{auth:true});
+      if(!notes.length){ f.innerHTML='<div class="empty"><div class="t">저장한 자료가 아직 없어요</div><div class="s">첫 자료를 저장해 보세요</div><button class="btn sm" onclick="openSave()">자료 저장</button></div>'; return; }
+      f.innerHTML=notes.slice().reverse().map(n=>{
+        const body=(n.content||'저장한 자료를 기반으로 정리한 브리핑이에요.').replace(/</g,'&lt;');
+        const d=n.createdAt?new Date(n.createdAt).toLocaleString('ko-KR'):'';
+        return `<div class="card"><div class="eye">관심사 · AI Agent</div><h3>${(n.title||'').replace(/</g,'&lt;')}</h3>
+          <p>${body}</p><div class="why">왜: 최근 저장한 자료에서 관심사가 추론됐어요</div>
+          <div class="foot"><span class="src">출처 · ${d}</span><button class="del" onclick="delNote(${n.id})">삭제</button></div></div>`;
+      }).join('');
+    }catch(e){ f.innerHTML='<div class="state" style="color:var(--bad)">불러오기 실패: '+e.message+'</div>'; }
+  }
+  async function delNote(id){ try{ await api('/api/notes/'+id,{method:'DELETE',auth:true}); loadFeed(); }catch(e){} }
+
+  // 저장 모달
+  function openSave(){$('saveModal').classList.remove('hidden');clr($('saveMsg'));}
+  function closeSave(){$('saveModal').classList.add('hidden');}
+  function segMode(s){seg=s;$('segUrl').classList.toggle('on',s==='url');$('segBody').classList.toggle('on',s==='body');
+    $('saveLabel').textContent=s==='url'?'URL':'제목';$('saveTitle').placeholder=s==='url'?'https://…':'제목을 입력하세요';
+    $('bodyWrap').classList.toggle('hidden',s==='url');}
+  async function doSave(){
+    const title=$('saveTitle').value.trim();
+    if(!title){setMsg($('saveMsg'),'URL이나 제목을 입력해주세요.','err');return;}
+    $('saveBtn').disabled=true;clr($('saveMsg'));
+    try{
+      await api('/api/notes',{method:'POST',auth:true,body:{title,content:$('saveBody').value.trim()}});
+      $('saveTitle').value='';$('saveBody').value='';
+      closeSave(); if(page!=='feed')go('feed'); else loadFeed();
+    }catch(e){setMsg($('saveMsg'),e.message,'err');}
+    finally{$('saveBtn').disabled=false;}
+  }
+
+  if(tok())enterApp();
+</script>
+</body>
+</html>

@@ -12,6 +12,7 @@ services:
       - "80:80"                 # 외부에 노출되는 유일한 포트
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./web:/usr/share/nginx/html:ro    # 데모 정적 프론트
     depends_on:
       - backend
     restart: unless-stopped
