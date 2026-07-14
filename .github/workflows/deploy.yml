@@ -1,0 +1,46 @@
+name: Deploy to server
+
+# main에 web/nginx/compose 변경이 push되면 VM으로 자동 배포 (CD)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - 'nginx/**'
+      - 'docker-compose.yml'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:   # 수동 실행도 가능
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Deploy to GCP VM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 변경 파일을 VM으로 복사 (SSH 배포키 사용)
+      - name: Copy files to VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: 34.64.53.250
+          username: alphacatcher9
+          key: ${{ secrets.VM_SSH_KEY }}
+          source: "docker-compose.yml,nginx/nginx.conf,web/index.html"
+          target: "/home/alphacatcher9/bambi-build"
+
+      # 컨테이너 재기동 + health 확인
+      - name: Restart stack & health check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: 34.64.53.250
+          username: alphacatcher9
+          key: ${{ secrets.VM_SSH_KEY }}
+          script: |
+            cd ~/bambi-build
+            docker compose up -d
+            sleep 3
+            curl -s -o /dev/null -w "deploy ok · health %{http_code}\n" http://localhost/api/health
