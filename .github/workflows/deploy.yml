@@ -1,15 +1,15 @@
 name: Deploy to server
 
-# main에 web/nginx/compose 변경이 push되면 VM으로 자동 배포 (CD)
+# main 에 nginx/compose/deploy 변경 push 시 VM 배포 (CD).
+# 프론트(service-web·admin-web)는 GHCR 이미지를 pull, 백엔드는 형제 소스로 빌드.
 on:
   push:
     branches: [main]
     paths:
-      - 'web/**'
       - 'nginx/**'
       - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
-  workflow_dispatch:   # 수동 실행도 가능
+  workflow_dispatch:   # 프론트 새 이미지 반영 등 수동 배포(B-1)
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -29,18 +29,31 @@ jobs:
           host: 34.64.53.250
           username: alphacatcher9
           key: ${{ secrets.VM_SSH_KEY }}
-          source: "docker-compose.yml,nginx/nginx.conf,web/index.html"
+          source: "docker-compose.yml,nginx/nginx.conf"
           target: "/home/alphacatcher9/bambi-build"
 
-      # 컨테이너 재기동 + health 확인
-      - name: Restart stack & health check
+      # GHCR 로그인 → 프론트 이미지 pull → 재기동 → health 확인
+      - name: Pull images, restart & health check
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: 34.64.53.250
           username: alphacatcher9
           key: ${{ secrets.VM_SSH_KEY }}
+          envs: GHCR_USER,GHCR_PAT
           script: |
+            set -e
             cd ~/bambi-build
+            # private GHCR 이미지 pull 인증 (PAT: read:packages)
+            echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            # 프론트 최신 이미지 받기 (백엔드는 image 가 아니라 build 라 pull 대상 아님)
+            docker compose pull service-web admin-web
+            # 재기동 (변경된 서비스만 재생성)
             docker compose up -d
-            sleep 3
-            curl -s -o /dev/null -w "deploy ok · health %{http_code}\n" http://localhost/api/health
+            sleep 5
+            echo "── health ──"
+            curl -s -o /dev/null -w "api    %{http_code}\n" http://localhost/api/health
+            curl -s -o /dev/null -w "web /  %{http_code}\n" http://localhost/
+            curl -s -o /dev/null -w "admin  %{http_code}\n" http://localhost/admin/
+        env:
+          GHCR_USER: ${{ secrets.GHCR_USER }}
+          GHCR_PAT: ${{ secrets.GHCR_PAT }}
