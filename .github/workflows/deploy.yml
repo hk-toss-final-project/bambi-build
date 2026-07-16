@@ -49,11 +49,14 @@ jobs:
             docker compose pull service-web admin-web
             # 재기동 (변경된 서비스만 재생성)
             docker compose up -d
+            # nginx.conf 는 바인드 마운트라 compose 파일 무변경 시 재생성되지 않는다.
+            # 설정 변경을 확실히 반영하려면 nginx 를 명시적으로 재시작한다.
+            docker compose restart nginx
             sleep 5
             echo "── health ──"
             curl -s -o /dev/null -w "api    %{http_code}\n" http://localhost/api/health
             curl -s -o /dev/null -w "web /  %{http_code}\n" http://localhost/
-            curl -s -o /dev/null -w "admin  %{http_code}\n" http://localhost/admin/
+            curl -s -L --max-redirs 3 -o /dev/null -w "admin  %{http_code}\n" http://localhost/admin
         env:
           GHCR_USER: ${{ secrets.GHCR_USER }}
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
