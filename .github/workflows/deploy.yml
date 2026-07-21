@@ -9,7 +9,7 @@ on:
       - 'nginx/**'
       - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
-  workflow_dispatch:   # 프론트 새 이미지 반영 등 수동 배포(B-1)
+  workflow_dispatch:   # 프론트·백엔드 새 이미지 반영 등 수동 배포(B-1)
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -45,8 +45,8 @@ jobs:
             cd ~/bambi-build
             # private GHCR 이미지 pull 인증 (PAT: read:packages)
             echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            # 프론트 최신 이미지 받기 (백엔드는 image 가 아니라 build 라 pull 대상 아님)
-            docker compose pull service-web admin-web
+            # 최신 이미지 받기 (프론트·백엔드 모두 GHCR 이미지)
+            docker compose pull service-web admin-web backend
             # 재기동 (변경된 서비스만 재생성)
             docker compose up -d
             # nginx.conf 는 바인드 마운트라 compose 파일 무변경 시 재생성되지 않는다.

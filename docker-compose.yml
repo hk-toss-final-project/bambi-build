@@ -1,7 +1,6 @@
 # 세로 슬라이스: nginx → (service-web / admin-web / backend) → postgres
-#  - 프론트(service-web·admin-web)는 GHCR 이미지를 pull 만 한다 (빌드는 각 레포 CI 에서).
-#  - 백엔드는 형제 폴더 소스로 빌드.
-# 실행:  cp .env.example .env  &&  docker compose up -d   (프론트 이미지는 GHCR 로그인 필요)
+#  - 프론트(service-web·admin-web)·백엔드(backend) 모두 GHCR 이미지를 pull 한다 (빌드는 각 레포 CI 에서).
+# 실행:  cp .env.example .env  &&  docker compose up -d   (GHCR 이미지 pull 은 로그인 필요)
 # 확인:  http://localhost/ (service-web) · http://localhost/admin (admin-web) · /api/health {"status":"UP"}
 
 name: bambi
@@ -34,8 +33,7 @@ services:
     restart: unless-stopped
 
   backend:
-    build:
-      context: ../bambi-service-api   # 서브모듈(형제 폴더) 소스로 빌드
+    image: ghcr.io/hk-toss-final-project/bambi-service-api:latest   # GHCR 이미지 pull (빌드는 service-api CI)
     environment:
       APP_VERSION: ${APP_VERSION:-0.0.1}
       APP_COLOR: ${APP_COLOR:-blue}
