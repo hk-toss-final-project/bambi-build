@@ -1,0 +1,70 @@
+name: Seed admin (one-off)
+
+# 배포 서버(VM)에 테스트용 ADMIN 계정을 시드하는 수동 워크플로.
+#  - VM 의 .env 에 ADMIN_EMAIL/ADMIN_PASSWORD 를 upsert 하고 backend 만 재생성한다.
+#  - 실제 계정 생성은 서버 부팅 시 AdminSeeder 가 수행 (이미 있으면 skip → 여러 번 돌려도 안전).
+#  - compose/nginx 파일은 건드리지 않는다(=현재 배포 구성 그대로). .env 와 backend 컨테이너만 변경.
+# 실행: Actions 탭 → "Seed admin (one-off)" → Run workflow (email 입력, 비번은 secret).
+# 사전 준비(1회): 레포 Secret 에 ADMIN_TEST_PASSWORD 등록 (Settings → Secrets and variables → Actions).
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: '시드할 ADMIN 이메일'
+        required: true
+        default: 'admin-test@bambi.test'
+
+concurrency:
+  group: seed-admin
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: Seed admin on VM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inject ADMIN_* into .env & recreate backend
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: 34.64.53.250
+          username: alphacatcher9
+          key: ${{ secrets.VM_SSH_KEY }}
+          envs: ADMIN_EMAIL,ADMIN_PASSWORD
+          script: |
+            set -e
+            cd ~/bambi-build
+
+            # 1) .env 의 ADMIN_EMAIL/ADMIN_PASSWORD 를 upsert (기존 줄 제거 후 재기입 → 값 보장)
+            touch .env
+            grep -v -E '^(ADMIN_EMAIL|ADMIN_PASSWORD)=' .env > .env.tmp || true
+            {
+              echo "ADMIN_EMAIL=$ADMIN_EMAIL"
+              echo "ADMIN_PASSWORD=$ADMIN_PASSWORD"
+            } >> .env.tmp
+            mv .env.tmp .env
+            echo "✔ .env 에 ADMIN_EMAIL 반영 ($ADMIN_EMAIL)"
+
+            # 2) 새 환경변수 반영을 위해 backend 재생성 (주의: 'restart' 로는 env 반영 안 됨)
+            docker compose up -d --force-recreate backend
+
+            # 3) AdminSeeder 로그 확인 (최대 ~30s 대기)
+            echo "── AdminSeeder 로그 ──"
+            for _ in 1 2 3 4 5 6; do
+              sleep 5
+              if docker compose logs backend 2>&1 | grep -q "AdminSeeder"; then
+                docker compose logs backend 2>&1 | grep "AdminSeeder" | tail -3
+                break
+              fi
+            done
+
+            # 4) 로그인 검증 (200 이면 시드 성공, 401 이면 실패)
+            echo "── 로그인 검증 ──"
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost/api/auth/login \
+              -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}")
+            echo "login http = $code"
+            test "$code" = "200"
+        env:
+          ADMIN_EMAIL: ${{ github.event.inputs.email }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_TEST_PASSWORD }}
