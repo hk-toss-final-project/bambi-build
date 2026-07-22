@@ -1,5 +1,6 @@
 # 세로 슬라이스: nginx → (service-web / admin-web / backend) → postgres
 #  - 프론트(service-web·admin-web)·백엔드(backend) 모두 GHCR 이미지를 pull 한다 (빌드는 각 레포 CI 에서).
+#  - watchtower 가 GHCR 의 :latest 새 push 를 감지해 자동 pull·재기동 한다 → "앱 코드 머지 = 자동 배포".
 # 실행:  cp .env.example .env  &&  docker compose up -d   (GHCR 이미지 pull 은 로그인 필요)
 # 확인:  http://localhost/ (service-web) · http://localhost/admin (admin-web) · /api/health {"status":"UP"}
 
@@ -21,6 +22,8 @@ services:
   # 사용자 웹 (Next.js standalone) — GHCR 이미지 pull. 내부 포트만(호스트 개방 X → nginx 경유)
   service-web:
     image: ghcr.io/hk-toss-final-project/bambi-service-web:latest
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"   # 새 이미지 자동 배포 대상
     expose:
       - "3000"
     restart: unless-stopped
@@ -28,12 +31,16 @@ services:
   # 관리자 웹 (Next.js standalone, basePath=/admin)
   admin-web:
     image: ghcr.io/hk-toss-final-project/bambi-admin-web:latest
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"   # 새 이미지 자동 배포 대상
     expose:
       - "3000"
     restart: unless-stopped
 
   backend:
     image: ghcr.io/hk-toss-final-project/bambi-service-api:latest   # GHCR 이미지 pull (빌드는 service-api CI)
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"   # 새 이미지 자동 배포 대상
     environment:
       APP_VERSION: ${APP_VERSION:-0.0.1}
       APP_COLOR: ${APP_COLOR:-blue}
@@ -69,6 +76,23 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # 이미지 자동 배포 (CD 마지막 조각): GHCR 의 :latest 가 갱신되면 감지 → pull → 재기동.
+  #  - 대상 = 위 label(com.centurylinklabs.watchtower.enable=true) 붙은 service-web/admin-web/backend 뿐.
+  #    nginx/postgres 는 고정 태그라 자동갱신에서 제외된다.
+  #  - GHCR 인증은 VM 의 docker login 결과(~/.docker/config.json)를 그대로 재사용 → 추가 시크릿/토큰 불필요.
+  #  - :latest 는 각 앱 CI 가 main 머지 때만 push(PR 은 push 안 함) → main 코드만 배포됨.
+  watchtower:
+    image: containrrr/watchtower:latest
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"       # 라벨 붙은 컨테이너만 감시
+      WATCHTOWER_POLL_INTERVAL: "60"         # 60초마다 GHCR 확인
+      WATCHTOWER_CLEANUP: "true"             # 갱신 후 옛 이미지 정리
+      WATCHTOWER_ROLLING_RESTART: "true"     # 한 번에 하나씩 재기동(다운타임 최소화)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /home/alphacatcher9/.docker/config.json:/config.json:ro   # GHCR pull 인증(로그인 결과 재사용)
     restart: unless-stopped
 
 volumes:
