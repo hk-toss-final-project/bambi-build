@@ -1,7 +1,11 @@
 name: Deploy to server
 
-# main 에 nginx/compose/deploy 변경 push 시 VM 배포 (CD).
-# 프론트(service-web·admin-web)는 GHCR 이미지를 pull, 백엔드는 형제 소스로 빌드.
+# 배포 경로 (2026-07-24 정리 — "머지 = 배포" 보장):
+#  1) 앱 레포(service-web·admin-web·service-api) main 머지
+#     → 각 레포 image.yml 이 GHCR :latest 푸시 후 이 워크플로를 dispatch (자동)
+#  2) bambi-build 의 nginx/compose/deploy 변경 push → 자동
+#  3) Actions 탭 Run workflow → 수동
+# ⚠️ health check 실패 = 이 워크플로 실패(빨간불). 침묵 실패 금지.
 on:
   push:
     branches: [main]
@@ -9,7 +13,12 @@ on:
       - 'nginx/**'
       - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
-  workflow_dispatch:   # 프론트·백엔드 새 이미지 반영 등 수동 배포(B-1)
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "트리거 출처 (앱 레포 자동배포가 채움. 수동이면 비워두기)"
+        required: false
+        default: "manual"
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -21,6 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # 어떤 경로로 트리거됐는지 기록 (자동배포 추적용)
+      - name: Log trigger source
+        run: echo "trigger = ${{ github.event.inputs.reason || github.event_name }}"
 
       # 변경 파일을 VM으로 복사 (SSH 배포키 사용)
       - name: Copy files to VM
@@ -53,10 +66,21 @@ jobs:
             # 설정 변경을 확실히 반영하려면 nginx 를 명시적으로 재시작한다.
             docker compose restart nginx
             sleep 5
+            # 배포된 이미지 확인 ("배포됐나?" 논쟁 방지 — 다이제스트가 로그에 남는다)
+            echo "── deployed images ──"
+            docker compose images backend service-web admin-web
+            # health — 하나라도 200이 아니면 배포 실패로 처리 (빨간불).
+            # 이전엔 코드만 출력하고 통과시켜 500 회귀를 놓쳤다(07-21·07-24 사건).
             echo "── health ──"
-            curl -s -o /dev/null -w "api    %{http_code}\n" http://localhost/api/health
-            curl -s -o /dev/null -w "web /  %{http_code}\n" http://localhost/
-            curl -s -L --max-redirs 3 -o /dev/null -w "admin  %{http_code}\n" http://localhost/admin
+            fail=0
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health || echo 000)
+            echo "api    $code"; [ "$code" = "200" ] || fail=1
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/ || echo 000)
+            echo "web /  $code"; [ "$code" = "200" ] || fail=1
+            code=$(curl -s -L --max-redirs 3 -o /dev/null -w "%{http_code}" http://localhost/admin || echo 000)
+            echo "admin  $code"; [ "$code" = "200" ] || fail=1
+            if [ "$fail" != "0" ]; then echo "HEALTH CHECK FAILED — 배포 실패 처리"; exit 1; fi
+            echo "deploy OK"
         env:
           GHCR_USER: ${{ secrets.GHCR_USER }}
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
