@@ -71,10 +71,16 @@ jobs:
             docker compose images backend service-web admin-web
             # health — 하나라도 200이 아니면 배포 실패로 처리 (빨간불).
             # 이전엔 코드만 출력하고 통과시켜 500 회귀를 놓쳤다(07-21·07-24 사건).
+            # 백엔드(Spring)는 부팅에 수십 초 걸리므로 /api/health 는 최대 90초 재시도.
             echo "── health ──"
+            api=000
+            for i in $(seq 1 18); do
+              api=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health || echo 000)
+              [ "$api" = "200" ] && break
+              echo "api    $api (부팅 대기 $i/18)"; sleep 5
+            done
             fail=0
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health || echo 000)
-            echo "api    $code"; [ "$code" = "200" ] || fail=1
+            echo "api    $api"; [ "$api" = "200" ] || fail=1
             code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/ || echo 000)
             echo "web /  $code"; [ "$code" = "200" ] || fail=1
             code=$(curl -s -L --max-redirs 3 -o /dev/null -w "%{http_code}" http://localhost/admin || echo 000)
