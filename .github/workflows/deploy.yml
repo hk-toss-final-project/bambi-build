@@ -60,8 +60,9 @@ jobs:
             echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             # 최신 이미지 받기 (프론트·백엔드 모두 GHCR 이미지)
             docker compose pull service-web admin-web backend
-            # 재기동 (변경된 서비스만 재생성)
-            docker compose up -d
+            # 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
+            # 서비스(예: 2026-07-24 제거한 watchtower)의 잔여 컨테이너 정리.
+            docker compose up -d --remove-orphans
             # nginx.conf 는 바인드 마운트라 compose 파일 무변경 시 재생성되지 않는다.
             # 설정 변경을 확실히 반영하려면 nginx 를 명시적으로 재시작한다.
             docker compose restart nginx
