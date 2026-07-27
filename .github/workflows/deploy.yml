@@ -58,8 +58,12 @@ jobs:
             cd ~/bambi-build
             # private GHCR 이미지 pull 인증 (PAT: read:packages)
             echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            # 최신 이미지 받기 (프론트·백엔드 모두 GHCR 이미지)
-            docker compose pull service-web admin-web backend
+            # 최신 이미지 받기. 서비스명을 나열하지 않는다 —
+            # 목록에서 빠진 서비스는 로컬에 :latest 가 이미 있으면 up -d 가 아무것도 안 해
+            # "머지했는데 서버는 그대로"가 된다(07-24 watchtower 침묵 정지와 같은 유형).
+            # 인자 없는 pull 은 compose 의 모든 서비스를 대상으로 해서 서비스가 늘어도 안전하다.
+            # 고정 태그(nginx·postgres·pgvector)는 캐시돼 있어 사실상 no-op.
+            docker compose pull
             # 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
             # 서비스(예: 2026-07-24 제거한 watchtower)의 잔여 컨테이너 정리.
             docker compose up -d --remove-orphans
@@ -69,7 +73,7 @@ jobs:
             sleep 5
             # 배포된 이미지 확인 ("배포됐나?" 논쟁 방지 — 다이제스트가 로그에 남는다)
             echo "── deployed images ──"
-            docker compose images backend service-web admin-web
+            docker compose images
             # health — 하나라도 200이 아니면 배포 실패로 처리 (빨간불).
             # 이전엔 코드만 출력하고 통과시켜 500 회귀를 놓쳤다(07-21·07-24 사건).
             # 백엔드(Spring)는 부팅에 수십 초 걸리므로 /api/health 는 최대 90초 재시도.
