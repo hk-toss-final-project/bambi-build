@@ -49,6 +49,8 @@ services:
       # 관리자 seed (값 있으면 시작 시 ADMIN 생성)
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # agent-api 내부 주소 (compose 네트워크: 호스트명 = 서비스명 'agent-api')
+      AGENT_API_BASE: ${AGENT_API_BASE:-http://agent-api:8000}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
@@ -84,7 +86,6 @@ services:
   #  · 스키마 주입은 LLM팀 몫: Deploy 가 docker-compose.yml·nginx.conf 만 VM 에 복사하므로
   #    agent-api 레포의 database/migrations 를 여기서 bind mount 할 수 없다.
   #    빈 DB 만 제공하고 마이그레이션 7종은 LLM팀이 5432 로 붙어 적용한다(DB 소유자 = LLM팀).
-  #  · agent-api·워커 컨테이너는 GHCR 이미지가 없어 별도 PR 대기 (bambi-build#7).
   # ──────────────────────────────────────────────────────────────────────
   agent-db:
     image: pgvector/pgvector:0.8.1-pg17-bookworm
@@ -106,6 +107,79 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # agent-api — FastAPI. service-api 가 /internal/v1 로 호출한다.
+  #   같은 compose 네트워크라 backend 는 http://agent-api:8000 으로 붙는다(포트 개방 불필요).
+  agent-api:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    environment:
+      APP_ENV: ${AGENT_APP_ENV:-production}
+      API_PREFIX: ${AGENT_API_PREFIX:-/internal/v1}
+      DOCS_ENABLED: ${AGENT_DOCS_ENABLED:-true}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      # LLM·외부 수집 키 — LLM팀 소관. .env 에만 두고 커밋 금지.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
+      NEWS_API_KEY: ${NEWS_API_KEY:-}
+      GDELT_API_KEY: ${GDELT_API_KEY:-}
+      WIKI_LLM_MODEL: ${WIKI_LLM_MODEL:-gpt-4o-mini}
+      REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
+      # 브리핑 리드타임. 데모에서 대기가 길면 낮춘다(기본 10분/30분).
+      WIKI_BUILD_QUIET_MINUTES: ${WIKI_BUILD_QUIET_MINUTES:-10}
+      WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
+    expose:
+      - "8000"
+    # ⚠️ 개발용 임시 개방 (LLM팀 Swagger 확인) — agent-api 는 현재 무인증이므로
+    #    08-11 code freeze 전 반드시 제거하거나 시크릿 헤더 인증을 붙일 것.
+    ports:
+      - "${AGENT_API_HOST_PORT:-8000}:8000"
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # agent-worker-wiki — 저장 자료 → 개인 Wiki 빌드 → 관심사 추출.
+  #   API 와 별개 프로세스다. --loop 없이는 1회 실행 후 종료한다.
+  agent-worker-wiki:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["python", "-m", "workers.main", "--worker", "personal-wiki", "--loop", "--interval-seconds", "${AGENT_WORKER_INTERVAL:-60}"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      WIKI_LLM_MODEL: ${WIKI_LLM_MODEL:-gpt-4o-mini}
+      WIKI_BUILD_QUIET_MINUTES: ${WIKI_BUILD_QUIET_MINUTES:-10}
+      WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # agent-worker-report — 리포트 생성 → publish_snapshots 에 ready 로 적재.
+  #   service-worker(PublishPollingWorker)가 claim 으로 당겨가 카드로 발행한다.
+  #   ⚠️ 이 워커가 없으면 엔드포인트가 다 살아 있어도 카드가 영원히 0건이다.
+  agent-worker-report:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["python", "-m", "workers.main", "--worker", "report-generation", "--loop", "--interval-seconds", "${AGENT_WORKER_INTERVAL:-60}"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+    depends_on:
+      agent-db:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
