@@ -73,5 +73,41 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # ──────────────────────────────────────────────────────────────────────
+  # agent-db — Agent/LLM팀 소유 DB. service-db(postgres:16)와 별개 인스턴스다.
+  #
+  #  · 왜 분리: 메이저 버전(16 vs 17)·확장(pgvector)이 달라 한 컨테이너에 못 합친다.
+  #    CLAUDE.md 불변식 — "Agent 는 service DB 를 직접 접근하지 않는다"(HTTP 로만 통신).
+  #  · 왜 VM 도커: architecture.md §4 "MVP(단일 VM)는 compose 에 postgres 컨테이너 2개".
+  #    CLAUDE.md What-Not-To-Do 에 Cloud SQL 제외. 송우 agent-db-design.md 의
+  #    Cloud SQL 구성은 운영 전환안으로 보류.
+  #  · 스키마 주입은 LLM팀 몫: Deploy 가 docker-compose.yml·nginx.conf 만 VM 에 복사하므로
+  #    agent-api 레포의 database/migrations 를 여기서 bind mount 할 수 없다.
+  #    빈 DB 만 제공하고 마이그레이션 7종은 LLM팀이 5432 로 붙어 적용한다(DB 소유자 = LLM팀).
+  #  · agent-api·워커 컨테이너는 GHCR 이미지가 없어 별도 PR 대기 (bambi-build#7).
+  # ──────────────────────────────────────────────────────────────────────
+  agent-db:
+    image: pgvector/pgvector:0.8.1-pg17-bookworm
+    environment:
+      POSTGRES_DB: ${AGENT_DB_NAME:-bambi_agent}
+      POSTGRES_USER: ${AGENT_DB_USER:-bambi_agent}
+      # 기본값 없음(:?) — .env 미설정 시 기동 실패시켜 약한 비밀번호 배포를 막는다.
+      POSTGRES_PASSWORD: ${AGENT_DB_PASSWORD:?AGENT_DB_PASSWORD 를 .env 에 설정해야 한다}
+    volumes:
+      - agent-pgdata:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    # ⚠️ 개발용 임시 개방 (LLM팀 마이그레이션·DBeaver 접속) — 08-11 code freeze 전 제거.
+    #    방화벽 규칙(allow-dev-agent-0727)도 함께 삭제할 것.
+    ports:
+      - "${AGENT_DB_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AGENT_DB_USER:-bambi_agent} -d ${AGENT_DB_NAME:-bambi_agent}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  agent-pgdata:
