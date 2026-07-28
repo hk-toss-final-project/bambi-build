@@ -20,6 +20,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # compose 는 .env 를 읽어 변수를 보간한다. CI 워크스페이스엔 .env 가 없어서
+      # 필수 변수(`${AGENT_DB_PASSWORD:?...}`)가 비어 검증이 실패했다(07-27 main 빨간불).
+      # 배포는 VM 의 실제 .env 로 동작하므로, CI 는 .env.example 을 그대로 써서 문법만 검증한다.
+      - name: Prepare .env for validation
+        run: |
+          if [ -f .env ]; then
+            echo ".env 이미 있음 — 그대로 사용"
+          elif [ -f .env.example ]; then
+            cp .env.example .env
+            echo ".env.example → .env 복사 (검증 전용, 값은 더미)"
+          else
+            echo "::warning::.env.example 없음 — 변수 보간 검증이 불완전할 수 있다"
+          fi
+
       # docker-compose 문법/변수 보간 검증 (파일 없으면 스킵)
       - name: Validate docker compose
         run: |
