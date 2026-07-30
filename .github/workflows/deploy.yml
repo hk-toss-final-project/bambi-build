@@ -45,8 +45,8 @@ jobs:
           source: "docker-compose.yml,nginx/nginx.conf"
           target: "/home/alphacatcher9/bambi-build"
 
-      # GHCR 로그인 → 프론트 이미지 pull → 재기동 → health 확인
-      - name: Pull images, restart & health check
+      # GHCR 로그인 → 이미지 pull → Agent DB 초기화 → 재기동 → health 확인
+      - name: Pull images, initialize Agent DB, restart & health check
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: 34.64.53.250
@@ -64,6 +64,12 @@ jobs:
             # 인자 없는 pull 은 compose 의 모든 서비스를 대상으로 해서 서비스가 늘어도 안전하다.
             # 고정 태그(nginx·postgres·pgvector)는 캐시돼 있어 사실상 no-op.
             docker compose pull
+            # 이전 agent-api·worker가 Seed 변경 중 데이터를 처리하지 않도록 먼저 멈춘다.
+            docker compose stop agent-api agent-worker-wiki agent-worker-report
+            # DB를 먼저 준비한 뒤 agent-api 이미지 안의 Migration·Seed를 one-shot으로 실행한다.
+            # Migration은 version, Seed는 DB Checksum이 같으면 건너뛰며 실패 시 배포도 중단된다.
+            docker compose up -d agent-db
+            docker compose run --rm agent-db-init
             # 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
             # 서비스(예: 2026-07-24 제거한 watchtower)의 잔여 컨테이너 정리.
             docker compose up -d --remove-orphans
