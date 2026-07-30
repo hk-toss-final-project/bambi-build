@@ -78,9 +78,12 @@ jobs:
             # 이전 agent-api·worker가 Seed 변경 중 데이터를 처리하지 않도록 먼저 멈춘다.
             docker compose stop agent-api agent-worker-wiki agent-worker-report
             # DB를 먼저 준비한 뒤 agent-api 이미지 안의 Migration·Seed를 one-shot으로 실행한다.
-            # Migration은 version, Seed는 DB Checksum이 같으면 건너뛰며 실패 시 배포도 중단된다.
+            # Migration은 version, Seed는 DB Checksum이 같으면 건너뛰며 실패하면 배포는 빨간불이다.
+            # 단 init 이 실패해도 컨테이너 기동은 계속한다 — 07-30 seed 중복키 실패가 set -e 로
+            # 스크립트를 즉사시켜, 위에서 stop 한 agent 스택이 꺼진 채 방치됐다(서비스 장애).
             docker compose up -d agent-db
-            docker compose run --rm agent-db-init
+            INIT_FAILED=0
+            docker compose run --rm agent-db-init || INIT_FAILED=1
             # 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
             # 서비스(예: 2026-07-24 제거한 watchtower)의 잔여 컨테이너 정리.
             docker compose up -d --remove-orphans
@@ -108,6 +111,8 @@ jobs:
             code=$(curl -s -L --max-redirs 3 -o /dev/null -w "%{http_code}" http://localhost/admin || echo 000)
             echo "admin  $code"; [ "$code" = "200" ] || fail=1
             if [ "$fail" != "0" ]; then echo "HEALTH CHECK FAILED — 배포 실패 처리"; exit 1; fi
+            # init 실패는 스택 기동·health 확인까지 끝낸 뒤 빨간불로 보고한다(침묵 금지).
+            if [ "$INIT_FAILED" != "0" ]; then echo "AGENT DB INIT FAILED — 스택은 기동됨, 배포는 실패 처리"; exit 1; fi
             echo "deploy OK"
         env:
           GHCR_USER: ${{ secrets.GHCR_USER }}
