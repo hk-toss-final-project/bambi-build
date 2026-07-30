@@ -51,6 +51,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # agent-api 내부 주소 (compose 네트워크: 호스트명 = 서비스명 'agent-api')
       AGENT_API_BASE: ${AGENT_API_BASE:-http://agent-api:8000}
+      # agent 내부 API Bearer 토큰 (양쪽 동일 값. 비우면 헤더 미부착 = 무인증 agent 호환)
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
@@ -136,6 +138,8 @@ services:
       API_PREFIX: ${AGENT_API_PREFIX:-/internal/v1}
       DOCS_ENABLED: ${AGENT_DOCS_ENABLED:-true}
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+      # 내부 API Bearer 토큰 — 미설정이면 agent 가 모든 내부 호출을 503 으로 거부한다 (07-30 도입)
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
       VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
       # LLM·외부 수집 키 — LLM팀 소관. .env 에만 두고 커밋 금지.
