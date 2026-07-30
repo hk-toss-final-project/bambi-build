@@ -83,12 +83,12 @@ services:
   #  · 왜 VM 도커: architecture.md §4 "MVP(단일 VM)는 compose 에 postgres 컨테이너 2개".
   #    CLAUDE.md What-Not-To-Do 에 Cloud SQL 제외. 송우 agent-db-design.md 의
   #    Cloud SQL 구성은 운영 전환안으로 보류.
-  #  · 스키마 주입은 LLM팀 몫: Deploy 가 docker-compose.yml·nginx.conf 만 VM 에 복사하므로
-  #    agent-api 레포의 database/migrations 를 여기서 bind mount 할 수 없다.
-  #    빈 DB 만 제공하고 마이그레이션 7종은 LLM팀이 5432 로 붙어 적용한다(DB 소유자 = LLM팀).
+  #  · 스키마·개발 Seed는 agent-api 이미지의 one-shot 초기화 서비스가 배포 전에 적용한다.
+  #    Migration 버전과 Seed Checksum으로 재실행을 제어해 기존 DB 볼륨을 보존한다.
   # ──────────────────────────────────────────────────────────────────────
   agent-db:
-    image: pgvector/pgvector:0.8.1-pg17-bookworm
+    # PostgreSQL 17.9 미만의 UTF-8 substring 회귀를 피하기 위해 17.10 기반 태그를 쓴다.
+    image: pgvector/pgvector:0.8.5-pg17-bookworm
     environment:
       POSTGRES_DB: ${AGENT_DB_NAME:-bambi_agent}
       POSTGRES_USER: ${AGENT_DB_USER:-bambi_agent}
@@ -108,6 +108,24 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+
+  # agent-db-init — 배포 전 Migration과 변경된 개발 Seed를 적용하는 one-shot 작업.
+  #   profiles 로 상시 기동 대상에서 제외하고 deploy.yml이 명시적으로 한 번 실행한다.
+  agent-db-init:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    profiles: ["ops"]
+    command: ["/bin/sh", "/app/scripts/initialize_agent_db.sh"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      AGENT_DB_MIGRATION_DIR: /app/database/migrations
+      AGENT_DB_SEED_DIR: /app/database/seeds
+      AGENT_DB_MIGRATION_RUNNER_PATH: /app/scripts/run_agent_db_migrations.sh
+      AGENT_DB_SEED_STATE_BACKEND: database
+      AGENT_DB_APPLY_DEV_SEEDS: ${AGENT_DB_APPLY_DEV_SEEDS:-true}
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: "no"
 
   # agent-api — FastAPI. service-api 가 /internal/v1 로 호출한다.
   #   같은 compose 네트워크라 backend 는 http://agent-api:8000 으로 붙는다(포트 개방 불필요).
