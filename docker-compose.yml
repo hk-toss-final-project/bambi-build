@@ -56,6 +56,8 @@ services:
       # 발행 claim/ack 구현 선택: mock(인프로세스 큐) | http(실제 agent 호출).
       # http 전환은 agent 쪽 실 user id 스냅샷 준비 후 .env 에서 켠다 (지켜보면서 전환).
       AGENT_PUBLISH_MODE: ${AGENT_PUBLISH_MODE:-mock}
+      # 저장 시 동기 Mock 즉시 카드 (P0 데모 안전판). 비동기 발행 경로 검증 후 .env 에서 false 로 끈다.
+      AGENT_IMMEDIATE_CARD_ENABLED: ${AGENT_IMMEDIATE_CARD_ENABLED:-true}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
