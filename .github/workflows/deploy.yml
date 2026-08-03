@@ -52,13 +52,15 @@ jobs:
           host: 34.64.53.250
           username: alphacatcher9
           key: ${{ secrets.VM_SSH_KEY }}
-          envs: GHCR_USER,GHCR_PAT,OPENAI_API_KEY,AGENT_INTERNAL_TOKEN
+          envs: GHCR_USER,GHCR_PAT,OPENAI_API_KEY,AGENT_INTERNAL_TOKEN,AGENT_PUBLISH_MODE
           script: |
             set -e
             cd ~/bambi-build
             # 비밀값을 Actions secret → 서버 .env 로 반영 (있으면 교체, 없으면 추가).
             # .env 는 배포로 복사되지 않으므로 여기서만 갱신된다. secret 미설정 시 기존 값 유지.
-            for kv in "OPENAI_API_KEY=${OPENAI_API_KEY}" "AGENT_INTERNAL_TOKEN=${AGENT_INTERNAL_TOKEN}"; do
+            # AGENT_PUBLISH_MODE: 발행 claim 전송 방식 (mock=인메모리 안전판 / http=실 agent claim).
+            # 비밀값은 아니지만 같은 secret→.env 반영 경로를 재사용한다. 되돌리기 = secret 값 변경 후 재배포.
+            for kv in "OPENAI_API_KEY=${OPENAI_API_KEY}" "AGENT_INTERNAL_TOKEN=${AGENT_INTERNAL_TOKEN}" "AGENT_PUBLISH_MODE=${AGENT_PUBLISH_MODE}"; do
               name="${kv%%=*}"; value="${kv#*=}"
               [ -n "$value" ] || continue
               if grep -q "^${name}=" .env; then
@@ -119,3 +121,4 @@ jobs:
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AGENT_INTERNAL_TOKEN: ${{ secrets.AGENT_INTERNAL_TOKEN }}
+          AGENT_PUBLISH_MODE: ${{ secrets.AGENT_PUBLISH_MODE }}
