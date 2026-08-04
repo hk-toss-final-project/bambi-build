@@ -209,6 +209,26 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # agent-worker-global-content — 수집 2단계(기사 목록 → 본문 읽기)의 2단계 담당.
+  #   1단계(목록)는 agent 수집 스케줄(6시간마다, 송우 08-04 서버 설정)이 쌓고, 이 워커가 본문을 채운다.
+  #   ⚠️ 이 워커가 없으면 본문이 pending 으로 남아 리포트에 뉴스 근거가 안 들어간다(일반론만 생성).
+  #   ⚠️ workers.main 이 이 워커의 --loop 상주 모드를 금지한다(RuntimeError, "Scheduler 로 Batch 반복" 정책)
+  #   → sh 루프로 Batch 를 반복 실행한다(송우 요청 그대로, 기본 5분 간격).
+  agent-worker-global-content:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["/bin/sh", "-c", "while true; do python -m workers.main --worker global-content --limit 100; sleep ${AGENT_CONTENT_INTERVAL:-300}; done"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
   agent-pgdata:
