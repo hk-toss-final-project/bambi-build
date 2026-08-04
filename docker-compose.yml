@@ -171,6 +171,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # agent-worker-url — 사용자 URL 접수 → Jina Reader 본문 수집 → Agent DB 원문 저장.
+  #   LLM Wiki 빌드와 분리해 느린 생성 작업 중에도 새 URL을 바로 수집한다.
+  agent-worker-url:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["python", "-m", "workers.main", "--worker", "url-collection", "--loop", "--interval-seconds", "${AGENT_URL_WORKER_INTERVAL:-5}"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
   # agent-worker-wiki — 저장 자료 → 개인 Wiki 빌드 → 관심사 추출.
   #   API 와 별개 프로세스다. --loop 없이는 1회 실행 후 종료한다.
   agent-worker-wiki:
