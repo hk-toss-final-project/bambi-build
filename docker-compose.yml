@@ -58,6 +58,10 @@ services:
       AGENT_PUBLISH_MODE: ${AGENT_PUBLISH_MODE:-mock}
       # 저장 시 동기 Mock 즉시 카드 (P0 데모 안전판). 비동기 발행 경로 검증 후 .env 에서 false 로 끈다.
       AGENT_IMMEDIATE_CARD_ENABLED: ${AGENT_IMMEDIATE_CARD_ENABLED:-true}
+      # 콘텐츠 생성 스케줄러 (매일 지정 시각에 사용자별 생성 요청 → agent POST /generations).
+      # 기본 OFF — 생성 HTTP화(#31) 배포 후 .env 에서 true 로 켠다(2026-08-05 소라 예정). cron 은 KST 아님(컨테이너 UTC) 주의.
+      SCHEDULER_GENERATION_ENABLED: ${SCHEDULER_GENERATION_ENABLED:-false}
+      SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 22 * * *}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
