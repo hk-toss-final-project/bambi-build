@@ -53,6 +53,11 @@ services:
       AGENT_API_BASE: ${AGENT_API_BASE:-http://agent-api:8000}
       # agent 내부 API Bearer 토큰 (양쪽 동일 값. 비우면 헤더 미부착 = 무인증 agent 호환)
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
+      # agent 응답 대기 한도. application.yml 기본 3000ms 는 "가벼운 동기 호출(200)" 전제였는데,
+      # #40 이 온보딩 동기화 경로에 taxonomy 전체 PUT(8카테고리·44토픽)을 얹으면서 그 전제가 깨졌다
+      # → POST /api/interests/sync 가 3초에 걸려 온보딩 완료가 막혔다(2026-08-05 여진 보고).
+      # 근본 해결(taxonomy 를 사용자별 경로에서 분리)까지의 완화책이다.
+      AGENT_READ_TIMEOUT_MS: ${AGENT_READ_TIMEOUT_MS:-10000}
       # 발행 claim/ack 구현 선택: mock(인프로세스 큐) | http(실제 agent 호출).
       # http 전환은 agent 쪽 실 user id 스냅샷 준비 후 .env 에서 켠다 (지켜보면서 전환).
       AGENT_PUBLISH_MODE: ${AGENT_PUBLISH_MODE:-mock}
@@ -223,6 +228,11 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       JINA_API_KEY: ${JINA_API_KEY:-}
+      # 실시간 수집(L)의 뉴스 Provider 자격증명. agent-api 컨테이너에만 있어서 이 워커에선
+      # feeds.py 가 Naver 를 예외 없이 조용히 빼고 돌았고, 그래서 배포 리포트의 L 이 계속 0건이었다
+      # (2026-08-05 유림·우석 확인). 한국어 주제의 신선 기사는 사실상 Naver 가 담당한다.
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
       REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
     depends_on:
