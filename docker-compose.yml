@@ -61,9 +61,10 @@ services:
       # 생성 요청 클라이언트: mock(로그만) | http(실제 agent POST /generations — #31). 스케줄러 on/off 와 별개.
       AGENT_GENERATION_MODE: ${AGENT_GENERATION_MODE:-mock}
       # 콘텐츠 생성 스케줄러 (매일 지정 시각에 사용자별 생성 요청 → agent POST /generations).
-      # 기본 OFF — 생성 HTTP화(#31) 배포 후 .env 에서 true 로 켠다(2026-08-05 소라 예정). cron 은 KST 아님(컨테이너 UTC) 주의.
+      # cron 은 @Scheduled(zone="Asia/Seoul") 라 컨테이너 TZ 와 무관하게 **항상 KST 로 해석**된다
+      # (2026-08-05 소라 정정 — 한때 "UTC 라 22시로 보정" 커밋이 있었는데 그게 밤 10시 KST 였다).
       SCHEDULER_GENERATION_ENABLED: ${SCHEDULER_GENERATION_ENABLED:-false}
-      SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 22 * * *}
+      SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 7 * * *}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
