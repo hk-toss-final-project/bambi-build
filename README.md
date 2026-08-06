@@ -16,3 +16,21 @@ VM에서 같은 초기화 경로를 수동으로 실행하려면 다음 명령�
 docker compose up -d agent-db
 docker compose run --rm agent-db-init
 ```
+
+## 외부 MCP Gateway
+
+`mcp-server`는 Agent API 이미지에서 `python -m mcp_server.main`만 실행하는 전용
+프로세스입니다. `agent-api`는 호스트 포트를 열지 않고 compose 내부에서 Service
+API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8000`으로 전달하며
+IP별 요청 제한을 적용합니다.
+
+운영 배포 전에 다음 두 값이 동일한 HTTPS URL을 가리키게 설정해야 합니다.
+
+1. VM의 `.env`: `MCP_SERVER_URL=https://<domain>/mcp`
+2. `bambi-service-web` GitHub Actions 변수:
+   `NEXT_PUBLIC_MCP_SERVER_URL=https://<domain>/mcp`
+
+현재 저장소는 TLS 인증서와 도메인을 소유하지 않습니다. Nginx 앞단의 HTTPS
+Load Balancer 또는 Nginx 443 설정으로 공인 인증서를 적용한 뒤 공개해야 합니다.
+배포 워크플로는 무인증 MCP 요청이 `401`인지 확인해 DNS·TLS·Nginx·MCP 프로세스
+경로가 모두 연결됐는지 검증합니다.

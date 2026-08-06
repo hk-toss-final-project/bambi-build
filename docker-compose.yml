@@ -18,6 +18,7 @@ services:
       - backend
       - service-web
       - admin-web
+      - mcp-server
     restart: unless-stopped
 
   # 사용자 웹 (Next.js standalone) — GHCR 이미지 pull. 내부 포트만(호스트 개방 X → nginx 경유)
@@ -174,10 +175,25 @@ services:
       WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
     expose:
       - "8000"
-    # ⚠️ 개발용 임시 개방 (LLM팀 Swagger 확인) — agent-api 는 현재 무인증이므로
-    #    08-11 code freeze 전 반드시 제거하거나 시크릿 헤더 인증을 붙일 것.
-    ports:
-      - "${AGENT_API_HOST_PORT:-8000}:8000"
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # mcp-server — 외부 AI가 Personal Wiki를 읽는 전용 공개 경계.
+  #   Agent API와 같은 이미지를 쓰되 전용 진입점만 실행한다. Nginx는 /mcp만 이
+  #   서비스로 전달하고, agent-api의 /internal/v1은 compose 네트워크에 남긴다.
+  mcp-server:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["python", "-m", "mcp_server.main"]
+    environment:
+      APP_ENV: ${AGENT_APP_ENV:-production}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
+      MCP_AUTH_ISSUER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
+    expose:
+      - "8000"
     depends_on:
       agent-db:
         condition: service_healthy
