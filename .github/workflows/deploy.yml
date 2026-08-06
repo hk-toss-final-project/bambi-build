@@ -70,6 +70,17 @@ jobs:
                 echo "${name}=${value}" >> .env
               fi
             done
+            # 기존 배포의 MCP_SERVER_URL에서 OAuth 공개 origin을 1회 유도한다.
+            # 명시된 OAUTH_* 값은 덮어쓰지 않는다.
+            mcp_public=$(sed -n 's/^MCP_SERVER_URL=//p' .env | tail -n 1)
+            if [ -n "$mcp_public" ] && ! grep -q '^OAUTH_ISSUER_URL=' .env; then
+              oauth_issuer="${mcp_public%/mcp}"
+              echo "OAUTH_ISSUER_URL=${oauth_issuer}" >> .env
+            fi
+            if [ -n "$mcp_public" ] && ! grep -q '^OAUTH_AUTHORIZATION_PAGE_URL=' .env; then
+              oauth_issuer="${mcp_public%/mcp}"
+              echo "OAUTH_AUTHORIZATION_PAGE_URL=${oauth_issuer}/oauth/authorize" >> .env
+            fi
             # private GHCR 이미지 pull 인증 (PAT: read:packages)
             echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             # 최신 이미지 받기. 서비스명을 나열하지 않는다 —
@@ -123,6 +134,10 @@ jobs:
               --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}' \
               "$mcp_url" || echo 000)
             echo "mcp    $code"; [ "$code" = "401" ] || fail=1
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/.well-known/oauth-authorization-server || echo 000)
+            echo "oauth  $code"; [ "$code" = "200" ] || fail=1
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/.well-known/oauth-protected-resource || echo 000)
+            echo "mcp-md $code"; [ "$code" = "200" ] || fail=1
             if [ "$fail" != "0" ]; then echo "HEALTH CHECK FAILED — 배포 실패 처리"; exit 1; fi
             # init 실패는 스택 기동·health 확인까지 끝낸 뒤 빨간불로 보고한다(침묵 금지).
             if [ "$INIT_FAILED" != "0" ]; then echo "AGENT DB INIT FAILED — 스택은 기동됨, 배포는 실패 처리"; exit 1; fi

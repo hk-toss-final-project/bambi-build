@@ -24,11 +24,18 @@ docker compose run --rm agent-db-init
 API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8000`으로 전달하며
 IP별 요청 제한을 적용합니다.
 
-운영 배포 전에 다음 두 값이 동일한 HTTPS URL을 가리키게 설정해야 합니다.
+운영 배포 전에 공개 HTTPS origin과 MCP URL을 함께 설정해야 합니다.
 
 1. VM의 `.env`: `MCP_SERVER_URL=https://<domain>/mcp`
-2. `bambi-service-web` GitHub Actions 변수:
+2. VM의 `.env`: `OAUTH_ISSUER_URL=https://<domain>` 및
+   `OAUTH_AUTHORIZATION_PAGE_URL=https://<domain>/oauth/authorize`
+3. `bambi-service-web` GitHub Actions 변수:
    `NEXT_PUBLIC_MCP_SERVER_URL=https://<domain>/mcp`
+
+Claude·ChatGPT UI는 `/.well-known/oauth-protected-resource`에서 OAuth issuer를 찾고,
+`/.well-known/oauth-authorization-server`의 PKCE authorization/token/registration
+endpoint를 사용합니다. 사용자는 서비스 웹에서 기존 계정으로 로그인해 `wiki:read`
+권한을 승인합니다. 개발자·CLI용 기존 MCP API Key도 계속 사용할 수 있습니다.
 
 현재 저장소는 TLS 인증서와 도메인을 소유하지 않습니다. Nginx 앞단의 HTTPS
 Load Balancer 또는 Nginx 443 설정으로 공인 인증서를 적용한 뒤 공개해야 합니다.

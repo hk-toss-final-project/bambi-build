@@ -47,6 +47,10 @@ services:
       # 인증
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-please-0123456789abcdef}
       JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-120}
+      # MCP UI OAuth Authorization Server 공개 주소와 동의 화면·resource.
+      OAUTH_ISSUER_URL: ${OAUTH_ISSUER_URL:-http://localhost}
+      OAUTH_AUTHORIZATION_PAGE_URL: ${OAUTH_AUTHORIZATION_PAGE_URL:-http://localhost/oauth/authorize}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
       # 관리자 seed (값 있으면 시작 시 ADMIN 생성)
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
@@ -191,7 +195,10 @@ services:
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
-      MCP_AUTH_ISSUER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
+      MCP_AUTH_ISSUER_URL: ${OAUTH_ISSUER_URL:-http://localhost}
+      # OAuth access token은 Service DB 원문 접근 없이 내부 introspection으로만 검증한다.
+      SERVICE_API_BASE_URL: http://backend:8080
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
     expose:
       - "8000"
     depends_on:
