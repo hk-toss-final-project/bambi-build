@@ -7,8 +7,8 @@ Bambi Build 관련 저장소입니다.
 배포 워크플로는 최신 이미지를 받은 뒤 `agent-db`를 먼저 기동하고
 `agent-db-init` one-shot 서비스를 실행합니다. 이 작업은 Agent API 이미지에 포함된
 Migration과 개발 Seed를 적용하며, Migration 버전과 DB에 기록한 Seed Checksum이
-이미 최신이면 해당 SQL을 건너뜁니다. 초기화가 실패하면 API와 Worker를 재기동하지
-않고 배포를 실패 처리합니다.
+이미 최신이면 해당 SQL을 건너뜁니다. 초기화가 실패해도 스택을 다시 기동해 서비스
+장애를 막은 뒤 배포는 실패 처리합니다.
 
 VM에서 같은 초기화 경로를 수동으로 실행하려면 다음 명령을 사용합니다.
 
@@ -58,6 +58,20 @@ Claude·ChatGPT UI는 `/.well-known/oauth-protected-resource`에서 OAuth issuer
 `/.well-known/oauth-authorization-server`의 PKCE authorization/token/registration
 endpoint를 사용합니다. 사용자는 서비스 웹에서 기존 계정으로 로그인해 `wiki:read`
 권한을 승인합니다. 개발자·CLI용 기존 MCP API Key도 계속 사용할 수 있습니다.
+
+### 배포 검증과 장애 진단
+
+배포 워크플로는 공개 health만 확인하지 않고 아래 경계를 순서대로 검증합니다.
+
+- service-api `/api/health`와 service-web·admin-web 공개 경로
+- agent-api 컨테이너의 `/system/ready` (`200`이면 DB pool 준비 완료)
+- 설정된 `AGENT_INTERNAL_TOKEN`으로 읽기 전용 MCP Key 목록 조회
+- MCP 무인증 요청의 `401`과 OAuth authorization/protected-resource metadata
+
+MCP Key 목록 검증은 `deploy-smoke` namespace를 조회만 하므로 Key나 사용자 데이터를
+생성하지 않습니다. 어느 단계에서든 실패하면 `docker compose ps -a`와 backend,
+agent-api, mcp-server, PostgreSQL의 최근 10분 로그를 Actions에 남긴 뒤 배포를
+실패 처리합니다.
 
 ## 도메인과 TLS 최초 적용
 
