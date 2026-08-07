@@ -194,13 +194,14 @@ services:
       APP_ENV: ${AGENT_APP_ENV:-production}
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      MCP_SERVER_PORT: 8100
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
       MCP_AUTH_ISSUER_URL: ${OAUTH_ISSUER_URL:-http://localhost}
       # OAuth access token은 Service DB 원문 접근 없이 내부 introspection으로만 검증한다.
       SERVICE_API_BASE_URL: http://backend:8080
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
     expose:
-      - "8000"
+      - "8100"
     depends_on:
       agent-db:
         condition: service_healthy

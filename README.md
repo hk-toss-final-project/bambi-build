@@ -21,7 +21,7 @@ docker compose run --rm agent-db-init
 
 `mcp-server`는 Agent API 이미지에서 `python -m mcp_server.main`만 실행하는 전용
 프로세스입니다. `agent-api`는 호스트 포트를 열지 않고 compose 내부에서 Service
-API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8000`으로 전달하며
+API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8100`으로 전달하며
 IP별 요청 제한을 적용합니다.
 
 운영 배포 전에 공개 HTTPS origin과 MCP URL을 함께 설정해야 합니다.
