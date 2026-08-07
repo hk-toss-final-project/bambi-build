@@ -16,3 +16,96 @@ VM에서 같은 초기화 경로를 수동으로 실행하려면 다음 명령�
 docker compose up -d agent-db
 docker compose run --rm agent-db-init
 ```
+
+## 외부 MCP Gateway
+
+`mcp-server`는 Agent API 이미지에서 `python -m mcp_server.main`만 실행하는 전용
+프로세스입니다. `agent-api`는 호스트 포트를 열지 않고 compose 내부에서 Service
+API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8100`으로 전달하며
+IP별 요청 제한을 적용합니다.
+
+공개 origin은 `https://hktoss.elixirevo.com` 하나로 통일합니다.
+
+| 공개 경로 | 대상 서비스 |
+| --- | --- |
+| `/`, service-web 페이지 | `service-web:3000` |
+| `/admin` | `admin-web:3000` |
+| `/api`, OAuth authorization metadata | `backend:8080` |
+| `/mcp`, protected-resource metadata | `mcp-server:8100` |
+
+배포 워크플로는 VM의 `.env`를 아래 값으로 맞추고, service-api와 MCP 프로세스에
+동일한 공개 origin을 주입합니다.
+
+```dotenv
+MCP_SERVER_URL=https://hktoss.elixirevo.com/mcp
+OAUTH_ISSUER_URL=https://hktoss.elixirevo.com
+OAUTH_AUTHORIZATION_PAGE_URL=https://hktoss.elixirevo.com/oauth/authorize
+```
+
+`bambi-service-web` 저장소의 GitHub Actions 변수도 설정한 뒤 이미지를 다시
+빌드해야 합니다. `NEXT_PUBLIC_*` 값은 프론트 이미지 빌드 시 번들에 들어갑니다.
+
+```text
+NEXT_PUBLIC_MCP_SERVER_URL=https://hktoss.elixirevo.com/mcp
+```
+
+`NEXT_PUBLIC_API_URL`은 비워 두어 same-origin `/api`를 사용합니다.
+
+Claude·ChatGPT UI는 `/.well-known/oauth-protected-resource`에서 OAuth issuer를 찾고,
+`/.well-known/oauth-authorization-server`의 PKCE authorization/token/registration
+endpoint를 사용합니다. 사용자는 서비스 웹에서 기존 계정으로 로그인해 `wiki:read`
+권한을 승인합니다. 개발자·CLI용 기존 MCP API Key도 계속 사용할 수 있습니다.
+
+## 도메인과 TLS 최초 적용
+
+1. GCP VPC 방화벽과 VM 방화벽에서 TCP 80/443을 엽니다.
+2. 배포 워크플로를 한 번 실행합니다. 인증서가 없으면 자동으로
+   `nginx.bootstrap.conf`를 선택해 HTTP와 ACME HTTP-01 경로를 엽니다.
+3. Cloudflare DNS에 아래 A 레코드를 등록합니다. 최초 인증서 발급이 끝날 때까지
+   Proxy status는 **DNS only(회색 구름)** 로 둡니다.
+
+| Type | Name | IPv4 address | Proxy status | TTL |
+| --- | --- | --- | --- | --- |
+| A | `hktoss` | `34.64.53.250` | DNS only | Auto |
+
+4. DNS 전파 후 VM에서 발급 스크립트를 실행합니다. 스크립트가 DNS와 VM IP 일치,
+   로컬·외부 HTTP-01 경로를 먼저 검사한 후 인증서 발급과 HTTPS 전환까지 수행합니다.
+
+```bash
+cd /home/alphacatcher9/bambi-build
+./scripts/issue-certificate.sh 실제-운영-수신-이메일@example.com
+```
+
+5. Cloudflare 프록시를 사용할 경우 발급 완료 후 Proxy status를 **Proxied(주황
+   구름)** 로 변경하고 SSL/TLS encryption mode를 **Full (strict)** 로 설정합니다.
+   Nginx가 이미 HTTP를 HTTPS로 전환하므로 Cloudflare의 추가 리다이렉트는 필수가
+   아닙니다.
+
+이후 배포 워크플로도 인증서 파일을 감지해 항상 `nginx.conf`를 선택합니다.
+
+인증서와 ACME 계정은 VM의 `certbot/conf`에만 저장되며 Git과 배포 파일 복사에서
+제외됩니다. 운영 전환 후에는 아래 응답을 확인합니다.
+
+```bash
+curl -I http://hktoss.elixirevo.com/
+curl -fsS https://hktoss.elixirevo.com/api/health
+curl -fsS https://hktoss.elixirevo.com/.well-known/oauth-authorization-server
+docker compose --profile ops run --rm certbot certificates
+```
+
+## 인증서 자동 갱신
+
+VM 사용자 crontab에 갱신 스크립트를 등록합니다. 스크립트는 Certbot 갱신 후
+Nginx 설정을 검사하고 무중단 reload합니다.
+
+```cron
+17 3 * * * /home/alphacatcher9/bambi-build/scripts/renew-certificates.sh >> /home/alphacatcher9/bambi-certbot-renew.log 2>&1
+```
+
+등록 전 수동 검증:
+
+```bash
+cd /home/alphacatcher9/bambi-build
+docker compose --profile ops run --rm certbot renew --dry-run
+./scripts/renew-certificates.sh
+```

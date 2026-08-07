@@ -3,7 +3,7 @@
 #  - 배포: 각 앱 레포 main 머지 → image.yml 이 GHCR 푸시 후 이 레포의 Deploy 워크플로를 디스패치 (푸시 기반 CD).
 #    (watchtower 폴링은 2026-07-24 제거 — 침묵 정지 사고로 푸시 기반으로 교체)
 # 실행:  cp .env.example .env  &&  docker compose up -d   (GHCR 이미지 pull 은 로그인 필요)
-# 확인:  http://localhost/ (service-web) · http://localhost/admin (admin-web) · /api/health {"status":"UP"}
+# 확인:  https://hktoss.elixirevo.com/ · /admin · /api/health {"status":"UP"}
 
 name: bambi
 
@@ -11,14 +11,29 @@ services:
   nginx:
     image: nginx:1.27-alpine
     ports:
-      - "80:80"                 # 외부에 노출되는 유일한 포트
+      - "80:80"                 # ACME HTTP-01 + HTTPS redirect
+      - "443:443"               # service-web / service-api / MCP 단일 공개 origin
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # 최초 인증서 발급 전에는 bootstrap, 발급 후 deploy.yml이 nginx.conf로 자동 전환한다.
+      - ./nginx/${NGINX_CONFIG_FILE:-nginx.bootstrap.conf}:/etc/nginx/nginx.conf:ro
+      - ./nginx/routes.conf:/etc/nginx/bambi-routes.conf:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
     depends_on:
       - backend
       - service-web
       - admin-web
+      - mcp-server
     restart: unless-stopped
+
+  # 수동 발급·갱신 전용 one-shot 서비스. 상시 기동 대상에는 포함하지 않는다.
+  certbot:
+    image: certbot/certbot:v5.7.0
+    profiles: ["ops"]
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+    restart: "no"
 
   # 사용자 웹 (Next.js standalone) — GHCR 이미지 pull. 내부 포트만(호스트 개방 X → nginx 경유)
   service-web:
@@ -46,6 +61,10 @@ services:
       # 인증
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-please-0123456789abcdef}
       JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-120}
+      # MCP UI OAuth Authorization Server 공개 주소와 동의 화면·resource.
+      OAUTH_ISSUER_URL: ${OAUTH_ISSUER_URL:-http://localhost}
+      OAUTH_AUTHORIZATION_PAGE_URL: ${OAUTH_AUTHORIZATION_PAGE_URL:-http://localhost/oauth/authorize}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
       # 관리자 seed (값 있으면 시작 시 ADMIN 생성)
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
@@ -174,10 +193,29 @@ services:
       WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
     expose:
       - "8000"
-    # ⚠️ 개발용 임시 개방 (LLM팀 Swagger 확인) — agent-api 는 현재 무인증이므로
-    #    08-11 code freeze 전 반드시 제거하거나 시크릿 헤더 인증을 붙일 것.
-    ports:
-      - "${AGENT_API_HOST_PORT:-8000}:8000"
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # mcp-server — 외부 AI가 Personal Wiki를 읽는 전용 공개 경계.
+  #   Agent API와 같은 이미지를 쓰되 전용 진입점만 실행한다. Nginx는 /mcp만 이
+  #   서비스로 전달하고, agent-api의 /internal/v1은 compose 네트워크에 남긴다.
+  mcp-server:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    command: ["python", "-m", "mcp_server.main"]
+    environment:
+      APP_ENV: ${AGENT_APP_ENV:-production}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      MCP_SERVER_PORT: 8100
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://localhost/mcp}
+      MCP_AUTH_ISSUER_URL: ${OAUTH_ISSUER_URL:-http://localhost}
+      # OAuth access token은 Service DB 원문 접근 없이 내부 introspection으로만 검증한다.
+      SERVICE_API_BASE_URL: http://backend:8080
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-}
+    expose:
+      - "8100"
     depends_on:
       agent-db:
         condition: service_healthy

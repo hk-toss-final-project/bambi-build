@@ -12,6 +12,8 @@ on:
     paths:
       - 'nginx/**'
       - 'docker-compose.yml'
+      - 'scripts/issue-certificate.sh'
+      - 'scripts/renew-certificates.sh'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
     inputs:
@@ -23,6 +25,10 @@ on:
 concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  PUBLIC_DOMAIN: hktoss.elixirevo.com
+  PUBLIC_ORIGIN: https://hktoss.elixirevo.com
 
 jobs:
   deploy:
@@ -42,7 +48,7 @@ jobs:
           host: 34.64.53.250
           username: alphacatcher9
           key: ${{ secrets.VM_SSH_KEY }}
-          source: "docker-compose.yml,nginx/nginx.conf"
+          source: "docker-compose.yml,nginx/nginx.conf,nginx/nginx.bootstrap.conf,nginx/routes.conf,scripts/issue-certificate.sh,scripts/renew-certificates.sh"
           target: "/home/alphacatcher9/bambi-build"
 
       # GHCR 로그인 → 이미지 pull → Agent DB 초기화 → 재기동 → health 확인
@@ -52,10 +58,11 @@ jobs:
           host: 34.64.53.250
           username: alphacatcher9
           key: ${{ secrets.VM_SSH_KEY }}
-          envs: GHCR_USER,GHCR_PAT,OPENAI_API_KEY,AGENT_INTERNAL_TOKEN,AGENT_PUBLISH_MODE,AGENT_IMMEDIATE_CARD_ENABLED,NAVER_CLIENT_ID,NAVER_CLIENT_SECRET,SCHEDULER_GENERATION_ENABLED,AGENT_GENERATION_MODE
+          envs: GHCR_USER,GHCR_PAT,OPENAI_API_KEY,AGENT_INTERNAL_TOKEN,AGENT_PUBLISH_MODE,AGENT_IMMEDIATE_CARD_ENABLED,NAVER_CLIENT_ID,NAVER_CLIENT_SECRET,SCHEDULER_GENERATION_ENABLED,AGENT_GENERATION_MODE,PUBLIC_DOMAIN,PUBLIC_ORIGIN
           script: |
             set -e
             cd ~/bambi-build
+            mkdir -p certbot/www certbot/conf
             # 비밀값을 Actions secret → 서버 .env 로 반영 (있으면 교체, 없으면 추가).
             # .env 는 배포로 복사되지 않으므로 여기서만 갱신된다. secret 미설정 시 기존 값 유지.
             # AGENT_PUBLISH_MODE: 발행 claim 전송 방식 (mock=인메모리 안전판 / http=실 agent claim).
@@ -70,6 +77,29 @@ jobs:
                 echo "${name}=${value}" >> .env
               fi
             done
+            # 공개 origin은 service-api OAuth metadata, MCP resource, service-web 안내 URL에서
+            # 정확히 같아야 한다. 이전 localhost/임시 URL이 남지 않도록 매 배포 시 고정한다.
+            for kv in "MCP_SERVER_URL=${PUBLIC_ORIGIN}/mcp" "OAUTH_ISSUER_URL=${PUBLIC_ORIGIN}" "OAUTH_AUTHORIZATION_PAGE_URL=${PUBLIC_ORIGIN}/oauth/authorize"; do
+              name="${kv%%=*}"; value="${kv#*=}"
+              if grep -q "^${name}=" .env; then
+                sed -i "s|^${name}=.*|${name}=${value}|" .env
+              else
+                echo "${name}=${value}" >> .env
+              fi
+            done
+            # 최초 배포는 인증서가 없어도 HTTP/ACME 설정으로 뜬다. Certbot 발급 후 다음
+            # 배포부터는 별도 수동 플래그 없이 HTTPS 설정을 선택한다.
+            if [ -s "certbot/conf/live/${PUBLIC_DOMAIN}/fullchain.pem" ] && [ -s "certbot/conf/live/${PUBLIC_DOMAIN}/privkey.pem" ]; then
+              nginx_config=nginx.conf
+            else
+              nginx_config=nginx.bootstrap.conf
+            fi
+            if grep -q '^NGINX_CONFIG_FILE=' .env; then
+              sed -i "s|^NGINX_CONFIG_FILE=.*|NGINX_CONFIG_FILE=${nginx_config}|" .env
+            else
+              echo "NGINX_CONFIG_FILE=${nginx_config}" >> .env
+            fi
+            echo "nginx config: ${nginx_config}"
             # private GHCR 이미지 pull 인증 (PAT: read:packages)
             echo "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             # 최신 이미지 받기. 서비스명을 나열하지 않는다 —
@@ -78,8 +108,8 @@ jobs:
             # 인자 없는 pull 은 compose 의 모든 서비스를 대상으로 해서 서비스가 늘어도 안전하다.
             # 고정 태그(nginx·postgres·pgvector)는 캐시돼 있어 사실상 no-op.
             docker compose pull
-            # 이전 agent-api·worker가 Seed 변경 중 데이터를 처리하지 않도록 먼저 멈춘다.
-            docker compose stop agent-api agent-worker-wiki agent-worker-report
+            # 이전 agent-api·MCP·worker가 Migration 중 DB를 사용하지 않도록 먼저 멈춘다.
+            docker compose stop agent-api mcp-server agent-worker-wiki agent-worker-report
             # DB를 먼저 준비한 뒤 agent-api 이미지 안의 Migration·Seed를 one-shot으로 실행한다.
             # Migration은 version, Seed는 DB Checksum이 같으면 건너뛰며 실패하면 배포는 빨간불이다.
             # 단 init 이 실패해도 컨테이너 기동은 계속한다 — 07-30 seed 중복키 실패가 set -e 로
@@ -101,18 +131,37 @@ jobs:
             # 이전엔 코드만 출력하고 통과시켜 500 회귀를 놓쳤다(07-21·07-24 사건).
             # 백엔드(Spring)는 부팅에 수십 초 걸리므로 /api/health 는 최대 90초 재시도.
             echo "── health ──"
+            if [ "$nginx_config" = "nginx.conf" ]; then
+              health_origin="https://${PUBLIC_DOMAIN}"
+              health_resolve="${PUBLIC_DOMAIN}:443:127.0.0.1"
+            else
+              health_origin="http://${PUBLIC_DOMAIN}"
+              health_resolve="${PUBLIC_DOMAIN}:80:127.0.0.1"
+            fi
             api=000
             for i in $(seq 1 18); do
-              api=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health || echo 000)
+              api=$(curl -s --resolve "$health_resolve" -o /dev/null -w "%{http_code}" "$health_origin/api/health" || echo 000)
               [ "$api" = "200" ] && break
               echo "api    $api (부팅 대기 $i/18)"; sleep 5
             done
             fail=0
             echo "api    $api"; [ "$api" = "200" ] || fail=1
-            code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost/ || echo 000)
+            code=$(curl -s --resolve "$health_resolve" -o /dev/null -w "%{http_code}" "$health_origin/" || echo 000)
             echo "web /  $code"; [ "$code" = "200" ] || fail=1
-            code=$(curl -s -L --max-redirs 3 -o /dev/null -w "%{http_code}" http://localhost/admin || echo 000)
+            code=$(curl -s --resolve "$health_resolve" -L --max-redirs 3 -o /dev/null -w "%{http_code}" "$health_origin/admin" || echo 000)
             echo "admin  $code"; [ "$code" = "200" ] || fail=1
+            # MCP는 무인증 요청을 401로 거부해야 정상이다. --resolve로 같은 VM의
+            # Nginx에 접속하되 실제 도메인 Host/SNI와 인증서 검증을 사용한다.
+            code=$(curl -s --resolve "$health_resolve" -o /dev/null -w "%{http_code}" -X POST \
+              -H 'Accept: application/json, text/event-stream' \
+              -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}' \
+              "$health_origin/mcp" || echo 000)
+            echo "mcp    $code"; [ "$code" = "401" ] || fail=1
+            code=$(curl -s --resolve "$health_resolve" -o /dev/null -w "%{http_code}" "$health_origin/.well-known/oauth-authorization-server" || echo 000)
+            echo "oauth  $code"; [ "$code" = "200" ] || fail=1
+            code=$(curl -s --resolve "$health_resolve" -o /dev/null -w "%{http_code}" "$health_origin/.well-known/oauth-protected-resource" || echo 000)
+            echo "mcp-md $code"; [ "$code" = "200" ] || fail=1
             if [ "$fail" != "0" ]; then echo "HEALTH CHECK FAILED — 배포 실패 처리"; exit 1; fi
             # init 실패는 스택 기동·health 확인까지 끝낸 뒤 빨간불로 보고한다(침묵 금지).
             if [ "$INIT_FAILED" != "0" ]; then echo "AGENT DB INIT FAILED — 스택은 기동됨, 배포는 실패 처리"; exit 1; fi
@@ -128,3 +177,5 @@ jobs:
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           SCHEDULER_GENERATION_ENABLED: ${{ secrets.SCHEDULER_GENERATION_ENABLED }}
           AGENT_GENERATION_MODE: ${{ secrets.AGENT_GENERATION_MODE }}
+          PUBLIC_DOMAIN: ${{ env.PUBLIC_DOMAIN }}
+          PUBLIC_ORIGIN: ${{ env.PUBLIC_ORIGIN }}
