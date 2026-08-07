@@ -13,3 +13,6 @@ __pycache__/
 .vscode/
 coverage/
 .next/
+
+# Let's Encrypt 계정·인증서·개인키와 HTTP-01 challenge 임시 파일
+certbot/

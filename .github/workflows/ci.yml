@@ -47,6 +47,29 @@ jobs:
           done
           if [ "$found" -eq 0 ]; then echo "compose 파일 없음 — 스킵"; fi
 
+      # bootstrap/HTTPS 양쪽 설정을 실제 nginx 이미지로 검사한다. HTTPS 설정 검사용
+      # 자체서명 인증서는 CI 임시 디렉터리에만 만들며 저장소에는 남기지 않는다.
+      - name: Validate nginx configs
+        run: |
+          cert_dir="$RUNNER_TEMP/bambi-nginx-certs"
+          mkdir -p "$cert_dir/live/hktoss.elixirevo.com"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=hktoss.elixirevo.com' \
+            -keyout "$cert_dir/live/hktoss.elixirevo.com/privkey.pem" \
+            -out "$cert_dir/live/hktoss.elixirevo.com/fullchain.pem" >/dev/null 2>&1
+          for config in nginx.bootstrap.conf nginx.conf; do
+            echo "▶ validating nginx/$config"
+            docker run --rm \
+              --add-host backend:127.0.0.1 \
+              --add-host service-web:127.0.0.1 \
+              --add-host admin-web:127.0.0.1 \
+              --add-host mcp-server:127.0.0.1 \
+              -v "$PWD/nginx/$config:/etc/nginx/nginx.conf:ro" \
+              -v "$PWD/nginx/routes.conf:/etc/nginx/bambi-routes.conf:ro" \
+              -v "$cert_dir:/etc/letsencrypt:ro" \
+              nginx:1.27-alpine nginx -t
+          done
+
       # 배포/롤백 쉘 스크립트 정적 검사 (.sh 없으면 통과)
       - name: Shellcheck
         uses: ludeeus/action-shellcheck@master

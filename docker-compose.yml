@@ -3,7 +3,7 @@
 #  - 배포: 각 앱 레포 main 머지 → image.yml 이 GHCR 푸시 후 이 레포의 Deploy 워크플로를 디스패치 (푸시 기반 CD).
 #    (watchtower 폴링은 2026-07-24 제거 — 침묵 정지 사고로 푸시 기반으로 교체)
 # 실행:  cp .env.example .env  &&  docker compose up -d   (GHCR 이미지 pull 은 로그인 필요)
-# 확인:  http://localhost/ (service-web) · http://localhost/admin (admin-web) · /api/health {"status":"UP"}
+# 확인:  https://hktoss.elixirevo.com/ · /admin · /api/health {"status":"UP"}
 
 name: bambi
 
@@ -11,15 +11,29 @@ services:
   nginx:
     image: nginx:1.27-alpine
     ports:
-      - "80:80"                 # 외부에 노출되는 유일한 포트
+      - "80:80"                 # ACME HTTP-01 + HTTPS redirect
+      - "443:443"               # service-web / service-api / MCP 단일 공개 origin
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # 최초 인증서 발급 전에는 bootstrap, 발급 후 deploy.yml이 nginx.conf로 자동 전환한다.
+      - ./nginx/${NGINX_CONFIG_FILE:-nginx.bootstrap.conf}:/etc/nginx/nginx.conf:ro
+      - ./nginx/routes.conf:/etc/nginx/bambi-routes.conf:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
     depends_on:
       - backend
       - service-web
       - admin-web
       - mcp-server
     restart: unless-stopped
+
+  # 수동 발급·갱신 전용 one-shot 서비스. 상시 기동 대상에는 포함하지 않는다.
+  certbot:
+    image: certbot/certbot:v5.7.0
+    profiles: ["ops"]
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+    restart: "no"
 
   # 사용자 웹 (Next.js standalone) — GHCR 이미지 pull. 내부 포트만(호스트 개방 X → nginx 경유)
   service-web:
