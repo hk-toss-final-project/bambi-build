@@ -20,9 +20,12 @@ docker compose run --rm agent-db-init
 ## 외부 MCP Gateway
 
 `mcp-server`는 Agent API 이미지에서 `python -m mcp_server.main`만 실행하는 전용
-프로세스입니다. `agent-api`는 호스트 포트를 열지 않고 compose 내부에서 Service
-API 요청만 받습니다. Nginx는 정확히 `/mcp`만 `mcp-server:8100`으로 전달하며
-IP별 요청 제한을 적용합니다.
+프로세스입니다. Nginx는 정확히 `/mcp`만 `mcp-server:8100`으로 전달하며 IP별 요청
+제한을 적용합니다. 테스트 서버의 `agent-api`는 Swagger와 내부 API를 직접 확인할 수
+있도록 호스트의 `${AGENT_API_HOST_PORT:-8000}` 포트에도 임시 공개됩니다. Cloudflare
+프록시를 거치지 않는 `http://<GCP 외부 IP>:8000/docs`로 접속하며, 실제 내부 API
+호출에는 `AGENT_INTERNAL_TOKEN`이 필요합니다. 운영 전에는 이 포트 매핑과 GCP 방화벽
+규칙을 함께 제거해야 합니다.
 
 공개 origin은 `https://hktoss.elixirevo.com` 하나로 통일합니다.
 

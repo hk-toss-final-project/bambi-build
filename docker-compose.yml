@@ -166,7 +166,8 @@ services:
     restart: "no"
 
   # agent-api — FastAPI. service-api 가 /internal/v1 로 호출한다.
-  #   같은 compose 네트워크라 backend 는 http://agent-api:8000 으로 붙는다(포트 개방 불필요).
+  #   backend 는 compose 내부에서 http://agent-api:8000 으로 붙고, 테스트 서버에서는
+  #   GCP 외부 IP로 Swagger/API를 직접 확인할 수 있도록 호스트 8000 포트도 임시 공개한다.
   agent-api:
     image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
     environment:
@@ -193,6 +194,10 @@ services:
       WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
     expose:
       - "8000"
+    # ⚠️ 테스트용 임시 외부 개방. GCP 방화벽의 tcp:8000 허용 규칙과 함께 운영 전 제거한다.
+    #    Cloudflare Proxied 호스트가 아니라 http://<GCP 외부 IP>:8000 으로 접속한다.
+    ports:
+      - "${AGENT_API_HOST_PORT:-8000}:8000"
     depends_on:
       agent-db:
         condition: service_healthy
