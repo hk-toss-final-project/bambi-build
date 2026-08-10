@@ -127,6 +127,14 @@ services:
   agent-db:
     # PostgreSQL 17.9 미만의 UTF-8 substring 회귀를 피하기 위해 17.10 기반 태그를 쓴다.
     image: pgvector/pgvector:0.8.5-pg17-bookworm
+    # max_connections 기본값 100 은 리포트 워커 증설(replica 3) 이후 여유가 없다.
+    #   agent 는 psycopg_pool 을 4개(agent_jobs · api_keys · publish_snapshots · wiki_graph)
+    #   각각 max_size=4 로 열어 프로세스당 최대 16 커넥션이다. agent-db 에 붙는 상주 프로세스가
+    #   agent-api · mcp-server · worker-url · worker-wiki · worker-report×3 · worker-global-content
+    #   = 8개라 이론상 128 로 100 을 넘는다(min_size=1 이라 평시엔 훨씬 적지만, 아침 발화처럼
+    #   전 워커가 동시에 붙는 순간이 정확히 상한을 치는 구간이다).
+    #   커넥션당 메모리는 수 MB 수준이라 e2-standard-4(16GB)에서 200 은 안전하다.
+    command: ["postgres", "-c", "max_connections=${AGENT_DB_MAX_CONNECTIONS:-200}"]
     environment:
       POSTGRES_DB: ${AGENT_DB_NAME:-bambi_agent}
       POSTGRES_USER: ${AGENT_DB_USER:-bambi_agent}
@@ -262,8 +270,18 @@ services:
   # agent-worker-report — 리포트 생성 → publish_snapshots 에 ready 로 적재.
   #   service-worker(PublishPollingWorker)가 claim 으로 당겨가 카드로 발행한다.
   #   ⚠️ 이 워커가 없으면 엔드포인트가 다 살아 있어도 카드가 영원히 0건이다.
+  #
+  #   🔀 replica 3 (2026-08-10) — 아침 브리핑이 주제 1개 → 3개(topics[])로 바뀌면서 증설했다.
+  #   주제별 조사가 agent 안에서 순차 루프(`for topic in topics`)라 생성 시간이 주제 수에 비례한다.
+  #   실측: 워커 1개·주제 1개 = 17명 27분 → 주제 3개면 60~80분, 07:00 발화분의 마지막 사용자가
+  #   8시를 넘긴다. Job claim 이 `FOR UPDATE SKIP LOCKED` + lease 라 복제해도 중복 처리는 없고,
+  #   worker_id 는 agent 가 `{hostname}-{worker}` 로 자동 유니크하게 만든다(환경변수 불필요 —
+  #   `WORKER_ID` 는 service-api 발행 폴링 워커 설정이라 다른 것이다).
+  #   워커 수는 LLM 비용을 늘리지 않는다(같은 일을 나눠 할 뿐). 상한은 DB 커넥션 — 아래 agent-db 참고.
   agent-worker-report:
     image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    deploy:
+      replicas: ${AGENT_REPORT_WORKER_REPLICAS:-3}
     command: ["python", "-m", "workers.main", "--worker", "report-generation", "--loop", "--interval-seconds", "${AGENT_WORKER_INTERVAL:-60}"]
     environment:
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
