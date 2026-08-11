@@ -89,6 +89,10 @@ services:
       # (2026-08-05 소라 정정 — 한때 "UTC 라 22시로 보정" 커밋이 있었는데 그게 밤 10시 KST 였다).
       SCHEDULER_GENERATION_ENABLED: ${SCHEDULER_GENERATION_ENABLED:-false}
       SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 7 * * *}
+      # 아침 주제 선조회 (2026-08-11 유림 요청) — 03:00 에 주제를 정해 두면 agent 가 새벽에 자료를
+      # 미리 모아, 07:00 의 실시간 수집(주제당 44~68초)이 통째로 빠진다. cron 해석은 위와 같이 KST.
+      SCHEDULER_BRIEFING_PREFETCH_ENABLED: ${SCHEDULER_BRIEFING_PREFETCH_ENABLED:-false}
+      SCHEDULER_BRIEFING_PREFETCH_CRON: ${SCHEDULER_BRIEFING_PREFETCH_CRON:-0 0 3 * * *}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
     depends_on:
