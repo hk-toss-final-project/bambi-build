@@ -201,9 +201,6 @@ services:
       GDELT_API_KEY: ${GDELT_API_KEY:-}
       WIKI_LLM_MODEL: ${WIKI_LLM_MODEL:-gpt-4o-mini}
       REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
-      # 브리핑 리드타임. 데모에서 대기가 길면 낮춘다(기본 10분/30분).
-      WIKI_BUILD_QUIET_MINUTES: ${WIKI_BUILD_QUIET_MINUTES:-10}
-      WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
     expose:
       - "8000"
     # ⚠️ 테스트용 임시 외부 개방. GCP 방화벽의 tcp:8000 허용 규칙과 함께 운영 전 제거한다.
@@ -256,15 +253,13 @@ services:
   #   API 와 별개 프로세스다. --loop 없이는 1회 실행 후 종료한다.
   agent-worker-wiki:
     image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
-    command: ["python", "-m", "workers.main", "--worker", "personal-wiki", "--loop", "--interval-seconds", "${AGENT_WORKER_INTERVAL:-60}"]
+    command: ["python", "-m", "workers.main", "--worker", "personal-wiki", "--loop", "--interval-seconds", "${AGENT_WIKI_WORKER_INTERVAL:-5}"]
     environment:
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
       VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       JINA_API_KEY: ${JINA_API_KEY:-}
       WIKI_LLM_MODEL: ${WIKI_LLM_MODEL:-gpt-4o-mini}
-      WIKI_BUILD_QUIET_MINUTES: ${WIKI_BUILD_QUIET_MINUTES:-10}
-      WIKI_BUILD_MAX_WAIT_MINUTES: ${WIKI_BUILD_MAX_WAIT_MINUTES:-30}
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
     depends_on:
       agent-db:
