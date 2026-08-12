@@ -253,8 +253,19 @@ services:
 
   # agent-worker-wiki — 저장 자료 → 개인 Wiki 빌드 → 관심사 추출.
   #   API 와 별개 프로세스다. --loop 없이는 1회 실행 후 종료한다.
+  #
+  #   🔀 replica 화 (2026-08-12) — 북마크 1건당 wiki 빌드 job 1개가 생긴다. 클리퍼로 자료를
+  #   몰아 넣으면 도착률이 워커 처리량을 훨씬 넘어 큐가 그대로 쌓인다.
+  #   실측(2026-08-12): 빌드 1건 중앙값 41초(p90 140초) = 워커 1개당 분당 1.5건인데,
+  #   대량 저장 시 도착이 분당 35건이라 208건까지 적체됐다. 워커 6개로 늘려 8.8건/분으로 뺐다.
+  #   report 워커와 같은 구조라 복제해도 중복 처리는 없다(claim 이 FOR UPDATE SKIP LOCKED + lease).
+  #   워커 수는 LLM 비용을 늘리지 않는다(같은 일을 나눠 할 뿐). 상한은 agent-db 커넥션이다 —
+  #   프로세스당 최대 16 커넥션이라 max_connections 450 에서 전체 프로세스 26개가 한계다.
+  #   기본값 1 은 기존 동작 그대로다. 대량 유입이 예상되는 환경에서만 .env 로 올린다.
   agent-worker-wiki:
     image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    deploy:
+      replicas: ${AGENT_WIKI_WORKER_REPLICAS:-1}
     command: ["python", "-m", "workers.main", "--worker", "personal-wiki", "--loop", "--interval-seconds", "${AGENT_WIKI_WORKER_INTERVAL:-5}"]
     environment:
       AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
