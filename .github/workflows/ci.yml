@@ -47,9 +47,9 @@ jobs:
           done
           if [ "$found" -eq 0 ]; then echo "compose 파일 없음 — 스킵"; fi
 
-      # 사용자 클리핑·URL 저장은 Agent 코드의 즉시 실행 정책을 사용한다. Compose가
-      # quiet 값을 다시 주입하거나 Wiki polling을 늘리면 1~2분 완료 목표가 깨진다.
-      - name: Validate interactive Wiki latency defaults
+      # 사용자 클리핑의 즉시 처리와 아침 브리핑의 03시 준비·05시 생성·07시 공개
+      # 운영 계약이 Compose 변경으로 조용히 깨지지 않게 검사한다.
+      - name: Validate Agent worker and morning briefing defaults
         run: |
           docker compose config --format json > "$RUNNER_TEMP/compose.json"
           python3 - "$RUNNER_TEMP/compose.json" <<'PY'
@@ -71,6 +71,22 @@ jobs:
           report_command = services["agent-worker-report"]["command"]
           report_interval_index = report_command.index("--interval-seconds") + 1
           assert report_command[report_interval_index] == "60", report_command
+
+          briefing = services["agent-worker-briefing"]
+          briefing_command = briefing["command"]
+          assert briefing_command[briefing_command.index("--worker") + 1] == "briefing-preparation"
+          assert "--loop" in briefing_command
+          briefing_interval_index = briefing_command.index("--interval-seconds") + 1
+          assert briefing_command[briefing_interval_index] == "5", briefing_command
+          assert briefing["deploy"]["replicas"] == 3, briefing["deploy"]
+
+          backend_environment = services["backend"]["environment"]
+          assert backend_environment["AGENT_GENERATION_MODE"] == "http"
+          assert backend_environment["SCHEDULER_BRIEFING_PREFETCH_ENABLED"] == "true"
+          assert backend_environment["SCHEDULER_BRIEFING_PREFETCH_CRON"] == "0 0 3 * * *"
+          assert backend_environment["SCHEDULER_GENERATION_ENABLED"] == "true"
+          assert backend_environment["SCHEDULER_GENERATION_CRON"] == "0 0 5 * * *"
+          assert backend_environment["SCHEDULER_GENERATION_RELEASE_HOUR"] == "7"
           PY
 
       # bootstrap/HTTPS 양쪽 설정을 실제 nginx 이미지로 검사한다. HTTPS 설정 검사용
