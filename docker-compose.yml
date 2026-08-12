@@ -83,15 +83,16 @@ services:
       # 저장 시 동기 Mock 즉시 카드 (P0 데모 안전판). 비동기 발행 경로 검증 후 .env 에서 false 로 끈다.
       AGENT_IMMEDIATE_CARD_ENABLED: ${AGENT_IMMEDIATE_CARD_ENABLED:-true}
       # 생성 요청 클라이언트: mock(로그만) | http(실제 agent POST /generations — #31). 스케줄러 on/off 와 별개.
-      AGENT_GENERATION_MODE: ${AGENT_GENERATION_MODE:-mock}
-      # 콘텐츠 생성 스케줄러 (매일 지정 시각에 사용자별 생성 요청 → agent POST /generations).
+      AGENT_GENERATION_MODE: ${AGENT_GENERATION_MODE:-http}
+      # 콘텐츠 사전 생성 스케줄러 (05:00에 사용자별 생성 요청 → agent POST /generations).
       # cron 은 @Scheduled(zone="Asia/Seoul") 라 컨테이너 TZ 와 무관하게 **항상 KST 로 해석**된다
       # (2026-08-05 소라 정정 — 한때 "UTC 라 22시로 보정" 커밋이 있었는데 그게 밤 10시 KST 였다).
-      SCHEDULER_GENERATION_ENABLED: ${SCHEDULER_GENERATION_ENABLED:-false}
-      SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 7 * * *}
-      # 아침 주제 선조회 (2026-08-11 유림 요청) — 03:00 에 주제를 정해 두면 agent 가 새벽에 자료를
-      # 미리 모아, 07:00 의 실시간 수집(주제당 44~68초)이 통째로 빠진다. cron 해석은 위와 같이 KST.
-      SCHEDULER_BRIEFING_PREFETCH_ENABLED: ${SCHEDULER_BRIEFING_PREFETCH_ENABLED:-false}
+      SCHEDULER_GENERATION_ENABLED: ${SCHEDULER_GENERATION_ENABLED:-true}
+      SCHEDULER_GENERATION_CRON: ${SCHEDULER_GENERATION_CRON:-0 0 5 * * *}
+      SCHEDULER_GENERATION_RELEASE_HOUR: ${SCHEDULER_GENERATION_RELEASE_HOUR:-7}
+      # 아침 브리핑 준비 — 03:00에 POST로 준비 Job을 접수하고 별도 Worker가 자료를 미리 모은다.
+      # 사전 생성은 05:00, 카드·본문·알림 공개는 07:00이며 cron 해석은 위와 같이 KST다.
+      SCHEDULER_BRIEFING_PREFETCH_ENABLED: ${SCHEDULER_BRIEFING_PREFETCH_ENABLED:-true}
       SCHEDULER_BRIEFING_PREFETCH_CRON: ${SCHEDULER_BRIEFING_PREFETCH_CRON:-0 0 3 * * *}
     expose:
       - "8080"                  # 내부 네트워크 전용 (host 포트 개방 X)
@@ -134,8 +135,9 @@ services:
     # max_connections 기본값 100 은 리포트 워커 증설(replica 3) 이후 여유가 없다.
     #   agent 는 psycopg_pool 을 4개(agent_jobs · api_keys · publish_snapshots · wiki_graph)
     #   각각 max_size=4 로 열어 프로세스당 최대 16 커넥션이다. agent-db 에 붙는 상주 프로세스가
-    #   agent-api · mcp-server · worker-url · worker-wiki · worker-report×3 · worker-global-content
-    #   = 8개라 이론상 128 로 100 을 넘는다(min_size=1 이라 평시엔 훨씬 적지만, 아침 발화처럼
+    #   agent-api · mcp-server · worker-url · worker-wiki · worker-report×3 · worker-briefing×3
+    #   · worker-global-content = 11개라 이론상 176으로 100을 넘는다(min_size=1 이라 평시엔 훨씬
+    #   적지만, 아침 발화처럼
     #   전 워커가 동시에 붙는 순간이 정확히 상한을 치는 구간이다).
     #   커넥션당 메모리는 수 MB 수준이라 e2-standard-4(16GB)에서 200 은 안전하다.
     command: ["postgres", "-c", "max_connections=${AGENT_DB_MAX_CONNECTIONS:-200}"]
@@ -294,6 +296,31 @@ services:
       NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
       REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
+      LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
+    depends_on:
+      agent-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # agent-worker-briefing — 03시 접수된 날짜별 준비 Job을 처리해 Wiki·Global·Live 근거를 저장한다.
+  #   Report Worker와 분리해 즉시 생성 요청의 처리량을 잠식하지 않는다. 05시 사전 생성 전까지
+  #   활성 사용자 준비를 끝낼 수 있도록 3개 프로세스로 실행한다.
+  agent-worker-briefing:
+    image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
+    deploy:
+      replicas: ${AGENT_BRIEFING_WORKER_REPLICAS:-3}
+    command: ["python", "-m", "workers.main", "--worker", "briefing-preparation", "--loop", "--interval-seconds", "${AGENT_BRIEFING_WORKER_INTERVAL:-5}"]
+    environment:
+      AGENT_DATABASE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      VECTOR_STORE_URL: postgresql://${AGENT_DB_USER:-bambi_agent}:${AGENT_DB_PASSWORD}@agent-db:5432/${AGENT_DB_NAME:-bambi_agent}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
+      REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
+      BRIEFING_WORKER_BATCH_SIZE: ${BRIEFING_WORKER_BATCH_SIZE:-20}
+      BRIEFING_JOB_CONCURRENCY: ${BRIEFING_JOB_CONCURRENCY:-1}
       LOG_LEVEL: ${AGENT_LOG_LEVEL:-INFO}
     depends_on:
       agent-db:

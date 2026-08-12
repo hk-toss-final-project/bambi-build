@@ -17,6 +17,18 @@ docker compose up -d agent-db
 docker compose run --rm agent-db-init
 ```
 
+## 아침 브리핑 운영
+
+Compose 기본 운영 흐름은 03:00 KST 준비 Job 접수, 05:00 사전 생성, 07:00 공개입니다.
+`agent-worker-briefing` 3개 프로세스가 준비 Job을 상주 처리하며, 이 Worker가 없으면
+접수된 Job은 Queue에 남아 생성 시각에 준비 Snapshot을 사용할 수 없습니다. 정기 생성
+결과의 카드·본문·알림만 07시까지 숨기고, 사용자가 요청한 즉시 생성 결과는 바로 공개합니다.
+
+```bash
+docker compose ps agent-worker-briefing
+docker compose logs agent-worker-briefing
+```
+
 ## 외부 MCP Gateway
 
 `mcp-server`는 Agent API 이미지에서 `python -m mcp_server.main`만 실행하는 전용
