@@ -87,6 +87,21 @@ jobs:
           assert backend_environment["SCHEDULER_GENERATION_ENABLED"] == "true"
           assert backend_environment["SCHEDULER_GENERATION_CRON"] == "0 0 5 * * *"
           assert backend_environment["SCHEDULER_GENERATION_RELEASE_HOUR"] == "7"
+
+          with open(".github/workflows/deploy.yml", encoding="utf-8") as workflow_file:
+              deploy_workflow = workflow_file.read()
+
+          startup_markers = [
+              "worker_services=$(docker compose config --services | grep '^agent-worker-' || true)",
+              "docker compose stop agent-api mcp-server $worker_services",
+              "docker compose up -d agent-api",
+              'echo "agent core ready"',
+              "docker compose up -d --remove-orphans",
+          ]
+          missing_markers = [marker for marker in startup_markers if marker not in deploy_workflow]
+          assert not missing_markers, missing_markers
+          marker_positions = [deploy_workflow.index(marker) for marker in startup_markers]
+          assert marker_positions == sorted(marker_positions), marker_positions
           PY
 
       # bootstrap/HTTPS 양쪽 설정을 실제 nginx 이미지로 검사한다. HTTPS 설정 검사용

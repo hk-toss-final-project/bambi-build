@@ -77,6 +77,11 @@ jobs:
               exit "$exit_code"
             }
             trap dump_deploy_diagnostics EXIT
+            agent_readiness_code() {
+              docker compose exec -T agent-api python -c \
+                'import urllib.request; response = urllib.request.urlopen("http://127.0.0.1:8000/system/ready", timeout=3); print(response.status); response.close()' \
+                2>/dev/null || echo 000
+            }
             mkdir -p certbot/www certbot/conf
             # 비밀값을 Actions secret → 서버 .env 로 반영 (있으면 교체, 없으면 추가).
             # .env 는 배포로 복사되지 않으므로 여기서만 갱신된다. secret 미설정 시 기존 값 유지.
@@ -124,7 +129,12 @@ jobs:
             # 고정 태그(nginx·postgres·pgvector)는 캐시돼 있어 사실상 no-op.
             docker compose pull
             # 이전 agent-api·MCP·worker가 Migration 중 DB를 사용하지 않도록 먼저 멈춘다.
-            docker compose stop agent-api mcp-server agent-worker-wiki agent-worker-report agent-worker-briefing
+            # worker 이름을 고정 나열하면 신규 worker가 빠져 Migration·기동 중 DB/CPU를 계속
+            # 사용한다. Compose 서비스 목록에서 전부 찾아 함께 멈춘다.
+            worker_services=$(docker compose config --services | grep '^agent-worker-' || true)
+            # 서비스 이름에는 공백이 없으므로 의도적으로 목록을 분리한다.
+            # shellcheck disable=SC2086
+            docker compose stop agent-api mcp-server $worker_services
             # DB를 먼저 준비한 뒤 agent-api 이미지 안의 Migration·Seed를 one-shot으로 실행한다.
             # Migration은 version, Seed는 DB Checksum이 같으면 건너뛰며 실패하면 배포는 빨간불이다.
             # 단 init 이 실패해도 컨테이너 기동은 계속한다 — 07-30 seed 중복키 실패가 set -e 로
@@ -132,7 +142,21 @@ jobs:
             docker compose up -d agent-db
             INIT_FAILED=0
             docker compose run --rm agent-db-init || INIT_FAILED=1
-            # 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
+            # agent-api를 worker보다 먼저 준비한다. Queue가 쌓인 worker를 동시에 올리면
+            # 첫 배포에서 수집 작업이 몰려 readiness와 내부 API가 timeout 날 수 있다.
+            docker compose up -d agent-api
+            agent=000
+            for i in $(seq 1 18); do
+              agent=$(agent_readiness_code)
+              [ "$agent" = "200" ] && break
+              echo "agent  $agent (단독 기동 대기 $i/18)"; sleep 5
+            done
+            if [ "$agent" != "200" ]; then
+              echo "AGENT CORE STARTUP FAILED — worker 기동 전 readiness 실패"
+              exit 1
+            fi
+            echo "agent core ready"
+            # 전체 재기동 (변경된 서비스만 재생성). --remove-orphans: compose 에서 제거된
             # 서비스(예: 2026-07-24 제거한 watchtower)의 잔여 컨테이너 정리.
             docker compose up -d --remove-orphans
             # nginx.conf 는 바인드 마운트라 compose 파일 무변경 시 재생성되지 않는다.
@@ -163,9 +187,7 @@ jobs:
             # 단순 프로세스 생존이 아니라 DB pool까지 startup을 마친 상태여야 200이다.
             agent=000
             for i in $(seq 1 18); do
-              agent=$(docker compose exec -T agent-api python -c \
-                'import urllib.request; response = urllib.request.urlopen("http://127.0.0.1:8000/system/ready", timeout=3); print(response.status); response.close()' \
-                2>/dev/null || echo 000)
+              agent=$(agent_readiness_code)
               [ "$agent" = "200" ] && break
               echo "agent  $agent (준비 대기 $i/18)"; sleep 5
             done
