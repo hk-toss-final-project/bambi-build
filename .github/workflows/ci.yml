@@ -47,6 +47,32 @@ jobs:
           done
           if [ "$found" -eq 0 ]; then echo "compose 파일 없음 — 스킵"; fi
 
+      # 사용자 클리핑·URL 저장은 Agent 코드의 즉시 실행 정책을 사용한다. Compose가
+      # quiet 값을 다시 주입하거나 Wiki polling을 늘리면 1~2분 완료 목표가 깨진다.
+      - name: Validate interactive Wiki latency defaults
+        run: |
+          docker compose config --format json > "$RUNNER_TEMP/compose.json"
+          python3 - "$RUNNER_TEMP/compose.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as config_file:
+              services = json.load(config_file)["services"]
+
+          for service_name in ("agent-api", "agent-worker-wiki"):
+              environment = services[service_name].get("environment", {})
+              assert "WIKI_BUILD_QUIET_MINUTES" not in environment, service_name
+              assert "WIKI_BUILD_MAX_WAIT_MINUTES" not in environment, service_name
+
+          command = services["agent-worker-wiki"]["command"]
+          interval_index = command.index("--interval-seconds") + 1
+          assert command[interval_index] == "5", command
+
+          report_command = services["agent-worker-report"]["command"]
+          report_interval_index = report_command.index("--interval-seconds") + 1
+          assert report_command[report_interval_index] == "60", report_command
+          PY
+
       # bootstrap/HTTPS 양쪽 설정을 실제 nginx 이미지로 검사한다. HTTPS 설정 검사용
       # 자체서명 인증서는 CI 임시 디렉터리에만 만들며 저장소에는 남기지 않는다.
       - name: Validate nginx configs
