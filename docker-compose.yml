@@ -150,10 +150,15 @@ services:
       - agent-pgdata:/var/lib/postgresql/data
     expose:
       - "5432"
-    # ⚠️ 개발용 임시 개방 (LLM팀 마이그레이션·DBeaver 접속) — 08-11 code freeze 전 제거.
-    #    방화벽 규칙(allow-dev-agent-0727)도 함께 삭제할 것.
+    # 개발용 접속(LLM팀 마이그레이션·DBeaver)은 유지하되 **공개 노출은 닫는다**(2026-08-13 소라).
+    #   종전 "${PORT}:5432" 는 0.0.0.0 바인딩이라 GCP 방화벽 규칙(allow-dev-agent-0727,
+    #   0.0.0.0/0)과 겹쳐 DB 가 인터넷에 열려 있었다. 127.0.0.1 로 묶으면 방화벽 규칙이
+    #   남아 있어도 외부에서 붙을 대상이 없고, 팀은 SSH 터널로 종전처럼 접속한다.
+    #     ssh -L 5432:127.0.0.1:5432 <VM>   → localhost:5432 로 DBeaver 접속
+    #   내부 서비스는 compose 네트워크의 agent-db:5432 를 쓰므로 영향이 없다.
+    #   ⚠️ 이 매핑 자체의 제거와 방화벽 규칙 삭제는 후속 작업이다(운영 담당).
     ports:
-      - "${AGENT_DB_HOST_PORT:-5432}:5432"
+      - "127.0.0.1:${AGENT_DB_HOST_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${AGENT_DB_USER:-bambi_agent} -d ${AGENT_DB_NAME:-bambi_agent}"]
       interval: 5s
@@ -205,10 +210,15 @@ services:
       REPORT_LLM_MODEL: ${REPORT_LLM_MODEL:-gpt-4o-mini}
     expose:
       - "8000"
-    # ⚠️ 테스트용 임시 외부 개방. GCP 방화벽의 tcp:8000 허용 규칙과 함께 운영 전 제거한다.
-    #    Cloudflare Proxied 호스트가 아니라 http://<GCP 외부 IP>:8000 으로 접속한다.
+    # 테스트용 직접 접속은 유지하되 **공개 노출은 닫는다**(2026-08-13 소라).
+    #   agent-api 는 CLAUDE.md 불변식상 내부 전용이다. 0.0.0.0 바인딩 + 방화벽
+    #   allow-dev-agent-8000(0.0.0.0/0) 조합으로 /docs · /openapi.json 이 무인증
+    #   공개돼 있었다(내부 엔드포인트는 Bearer 토큰으로 401 이라 데이터 유출은 없었다).
+    #   127.0.0.1 바인딩으로 바꿔 Swagger 확인은 SSH 터널로만 하게 한다.
+    #     ssh -L 8000:127.0.0.1:8000 <VM>   → http://localhost:8000/docs
+    #   backend 는 compose 네트워크의 http://agent-api:8000 을 쓰므로 영향이 없다.
     ports:
-      - "${AGENT_API_HOST_PORT:-8000}:8000"
+      - "127.0.0.1:${AGENT_API_HOST_PORT:-8000}:8000"
     depends_on:
       agent-db:
         condition: service_healthy
