@@ -132,15 +132,15 @@ services:
   agent-db:
     # PostgreSQL 17.9 미만의 UTF-8 substring 회귀를 피하기 위해 17.10 기반 태그를 쓴다.
     image: pgvector/pgvector:0.8.5-pg17-bookworm
-    # max_connections 기본값 100 은 리포트 워커 증설(replica 3) 이후 여유가 없다.
+    # max_connections 기본값 100 은 워커 증설 이후 여유가 없다.
     #   agent 는 psycopg_pool 을 4개(agent_jobs · api_keys · publish_snapshots · wiki_graph)
     #   각각 max_size=4 로 열어 프로세스당 최대 16 커넥션이다. agent-db 에 붙는 상주 프로세스가
-    #   agent-api · mcp-server · worker-url · worker-wiki · worker-report×3 · worker-briefing×3
-    #   · worker-global-content = 11개라 이론상 176으로 100을 넘는다(min_size=1 이라 평시엔 훨씬
-    #   적지만, 아침 발화처럼
-    #   전 워커가 동시에 붙는 순간이 정확히 상한을 치는 구간이다).
-    #   커넥션당 메모리는 수 MB 수준이라 e2-standard-4(16GB)에서 200 은 안전하다.
-    command: ["postgres", "-c", "max_connections=${AGENT_DB_MAX_CONNECTIONS:-200}"]
+    #   agent-api 1 · mcp-server 1 · worker-url 1 · worker-wiki 6 · worker-report 10
+    #   · worker-briefing 8 · worker-global-content 1 = 28개라 이론상 448 이다(min_size=1 이라
+    #   평시엔 훨씬 적지만, 05시 아침 발화처럼 전 워커가 동시에 붙는 순간이 정확히 상한을
+    #   치는 구간이다). 운영값은 700 이고 .env.example 도 같은 값이다.
+    #   커넥션당 메모리는 수 MB 수준이다 — replica 를 올릴 때 이 값도 같이 본다.
+    command: ["postgres", "-c", "max_connections=${AGENT_DB_MAX_CONNECTIONS:-700}"]
     environment:
       POSTGRES_DB: ${AGENT_DB_NAME:-bambi_agent}
       POSTGRES_USER: ${AGENT_DB_USER:-bambi_agent}
@@ -260,8 +260,8 @@ services:
   #   대량 저장 시 도착이 분당 35건이라 208건까지 적체됐다. 워커 6개로 늘려 8.8건/분으로 뺐다.
   #   report 워커와 같은 구조라 복제해도 중복 처리는 없다(claim 이 FOR UPDATE SKIP LOCKED + lease).
   #   워커 수는 LLM 비용을 늘리지 않는다(같은 일을 나눠 할 뿐). 상한은 agent-db 커넥션이다 —
-  #   프로세스당 최대 16 커넥션이라 max_connections 450 에서 전체 프로세스 26개가 한계다.
-  #   기본값 1 은 기존 동작 그대로다. 대량 유입이 예상되는 환경에서만 .env 로 올린다.
+  #   프로세스당 최대 16 커넥션이라 현재 상한 700 에서 전체 프로세스 43개까지 받는다.
+  #   운영은 6 이고 .env.example 도 같은 값이다.
   agent-worker-wiki:
     image: ghcr.io/hk-toss-final-project/bambi-agent-api:latest
     deploy:
