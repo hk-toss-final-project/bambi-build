@@ -82,6 +82,22 @@ jobs:
           # 값을 바꿀 때 한쪽만 고치면 여기서 잡힌다(2026-08-13: 서버 실측 8 로 정렬).
           assert briefing["deploy"]["replicas"] == 8, briefing["deploy"]
 
+          # 내부 전용 서비스가 0.0.0.0 으로 다시 열리지 않게 막는다(2026-08-13).
+          # agent-db · agent-api 는 CLAUDE.md 불변식상 내부 전용인데, 개발 편의로 넣은
+          # "${PORT}:5432" 형태가 0.0.0.0 바인딩이라 방화벽 규칙과 겹쳐 인터넷에 열려 있었다.
+          # 개발 접속은 127.0.0.1 바인딩 + SSH 터널로만 한다.
+          for service_name in ("agent-db", "agent-api"):
+              for port in services[service_name].get("ports", []):
+                  host_ip = port.get("host_ip") or "0.0.0.0"
+                  assert host_ip == "127.0.0.1", (service_name, port)
+
+          # 반대로 공개 경계인 nginx 는 계속 전 대역에 열려 있어야 한다.
+          nginx_host_ips = {
+              (port.get("host_ip") or "0.0.0.0")
+              for port in services["nginx"]["ports"]
+          }
+          assert nginx_host_ips == {"0.0.0.0"}, nginx_host_ips
+
           backend_environment = services["backend"]["environment"]
           assert backend_environment["AGENT_GENERATION_MODE"] == "http"
           assert backend_environment["SCHEDULER_BRIEFING_PREFETCH_ENABLED"] == "true"
