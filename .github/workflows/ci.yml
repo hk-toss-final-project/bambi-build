@@ -78,7 +78,9 @@ jobs:
           assert "--loop" in briefing_command
           briefing_interval_index = briefing_command.index("--interval-seconds") + 1
           assert briefing_command[briefing_interval_index] == "5", briefing_command
-          assert briefing["deploy"]["replicas"] == 3, briefing["deploy"]
+          # .env.example 의 AGENT_BRIEFING_WORKER_REPLICAS 를 따라간다. 둘은 같이 움직인다 —
+          # 값을 바꿀 때 한쪽만 고치면 여기서 잡힌다(2026-08-13: 서버 실측 8 로 정렬).
+          assert briefing["deploy"]["replicas"] == 8, briefing["deploy"]
 
           backend_environment = services["backend"]["environment"]
           assert backend_environment["AGENT_GENERATION_MODE"] == "http"
